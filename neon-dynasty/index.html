@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0716" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0716'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2358ffc4' stroke-width='3' stroke-dasharray='40 12'/%3E%3C/svg%3E"
+    />
+    <title>Neon Dynasty — Ember District</title>
+  </head>
+  <body>
+    <main id="app">
+      <canvas id="game-canvas" aria-label="Neon Dynasty game canvas"></canvas>
+
+      <!-- Title / class select -->
+      <section id="title-screen">
+        <div id="title-inner">
+          <p id="title-kicker">JADE MERIDIAN · YEAR 407 · FREE-FIRE DISTRICT 03</p>
+          <h1 id="title-logo">NEON<span> DYNASTY</span></h1>
+          <p id="title-lore">
+            Two hundred years ago the sky was a lattice of jade light — until the Meridian
+            Array shattered and the dynasty fell with it. The old martial sects came down
+            from their mountains and became the street syndicates. By law of the Concord,
+            their blood may only be spilled where everyone can see. Welcome to the
+            <strong>Ember District</strong>. Every kill is witnessed. Every name is tracked.
+            Choose your lineage.
+          </p>
+          <div id="class-cards">
+            <button class="class-card" data-class="ronin" type="button">
+              <span class="card-name" style="color: #ff4d6d">RONIN</span>
+              <span class="card-lineage">The Kaiju Line</span>
+              <span class="card-blurb">Twin mono-blades. Close in one leap, end it in two cuts. Line Cutter pierces everyone in its path.</span>
+              <span class="card-stats">HP ★★★ · DMG ★★★ · RANGE ★</span>
+            </button>
+            <button class="class-card" data-class="vector" type="button">
+              <span class="card-name" style="color: #35e0ff">VECTOR</span>
+              <span class="card-lineage">The Arc Wardens</span>
+              <span class="card-blurb">Rail-bow sniper, fastest feet in the district. If they can touch you, you already failed.</span>
+              <span class="card-stats">HP ★ · DMG ★★ · RANGE ★★★</span>
+            </button>
+            <button class="class-card" data-class="seraph" type="button">
+              <span class="card-name" style="color: #ffd24d">SERAPH</span>
+              <span class="card-lineage">The Choir of the Grid</span>
+              <span class="card-blurb">A halo of drones calls lightning down the arc of least resistance — or knits your flesh back together.</span>
+              <span class="card-stats">HP ★★ · DMG ★★ · RANGE ★★</span>
+            </button>
+          </div>
+          <p id="title-controls">
+            CLICK move / attack · <strong>SPACE / RIGHT-CLICK</strong> leap-dodge ·
+            <strong>1 2</strong> arts · <strong>F</strong> surge
+          </p>
+          <button id="lore-toggle" type="button">◈ THE ARCHIVE — full lore</button>
+        </div>
+        <aside id="lore-panel" hidden>
+          <button id="lore-close" type="button">✕ close</button>
+          <h2>The Archive of the Lantern Bureau</h2>
+          <h3>The Shattering</h3>
+          <p>The Meridian Array — nine orbital rings built by the Wu-Lin Dynasty — harvested
+          solar wind and poured it down as Flux, the energy that ran the world. In Year 188
+          every ring fractured in a single night. Histories blame sabotage by the sects, a
+          coup inside the dynasty, or something the Array <em>found</em> in the solar wind.
+          The truth is the city's favorite argument.</p>
+          <h3>The Jade Meridian</h3>
+          <p>The survivors rebuilt on the crash sites, where broken ring-cores still bleed
+          energy. One continent-spanning megacity grew over the wounds. Whoever controls a
+          bleed-site controls power — literal and political.</p>
+          <h3>The Concord of Nine Fires</h3>
+          <p>The treaty that ended the crash-site wars: bleed-sites are shared, cities are
+          neutral, and syndicate disputes are settled only by adepts, only in free-fire
+          districts, in full public view. The Lantern Bureau's witness-drones — the floating
+          lanterns overhead — record every kill and burn every killer's name into the public
+          ledger: white, to red, to black.</p>
+          <h3>Flux and the Surge</h3>
+          <p>A trained adept channels Flux through the body's meridians: impossible leaps
+          that scatter targeting locks, blade-arcs that cut in straight lines through
+          crowds, lightning called down the arc of least resistance. Combat saturates the
+          meridians — that charge is the Surge, and released all at once it produces the
+          signature technique of an adept's lineage. Veterans time it like a held breath.
+          Rookies waste it. The difference is usually fatal.</p>
+          <h3>Shards</h3>
+          <p>The Third Ring bleeds crystallized Flux. Slotted against the skin, an
+          attack-pattern shard sharpens your arts; a vessel-pattern shard deepens the body's
+          reserve. Adepts must carry their shards into battle — which is why every kill in
+          the district is also a robbery.</p>
+        </aside>
+      </section>
+
+      <!-- Combat HUD -->
+      <section id="hud" hidden aria-live="polite">
+        <div id="player-frame">
+          <div id="player-name">—</div>
+          <div class="bar hp-bar"><div id="player-hp" class="bar-fill"></div><span id="player-hp-text"></span></div>
+          <div class="bar en-bar"><div id="player-en" class="bar-fill"></div></div>
+          <div class="bar xp-bar"><div id="player-xp" class="bar-fill"></div></div>
+        </div>
+
+        <div id="target-frame" hidden>
+          <div id="target-name">—</div>
+          <div class="bar hp-bar"><div id="target-hp" class="bar-fill"></div></div>
+        </div>
+
+        <div id="ledger-frame">
+          <div id="ledger-flag">LEDGER · WHITE</div>
+          <div id="ledger-score">☠ 0 · ✝ 0</div>
+          <ul id="kill-feed"></ul>
+        </div>
+
+        <div id="skill-bar">
+          <button class="skill-button" id="btn-leap" type="button" aria-label="Leap">
+            <span class="skill-key">SPC</span><span class="skill-name">Leap</span>
+            <div class="cooldown-fill" id="cd-leap"></div>
+          </button>
+          <button class="skill-button" id="btn-skill1" type="button" aria-label="Skill 1">
+            <span class="skill-key">1</span><span class="skill-name" id="name-skill1">—</span>
+            <div class="cooldown-fill" id="cd-skill1"></div>
+          </button>
+          <button class="skill-button" id="btn-skill2" type="button" aria-label="Skill 2">
+            <span class="skill-key">2</span><span class="skill-name" id="name-skill2">—</span>
+            <div class="cooldown-fill" id="cd-skill2"></div>
+          </button>
+          <button class="skill-button surge-button" id="btn-surge" type="button" aria-label="Surge">
+            <span class="skill-key">F</span><span class="skill-name" id="name-surge">—</span>
+            <div class="surge-fill" id="surge-fill"></div>
+          </button>
+        </div>
+
+        <div id="levelup-flash" hidden></div>
+      </section>
+
+      <!-- Death overlay -->
+      <section id="death-screen" hidden>
+        <h2>YOUR NAME BURNS IN THE LEDGER</h2>
+        <p id="death-detail">witnessed by the Lantern Bureau</p>
+        <p id="death-countdown">3</p>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

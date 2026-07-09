@@ -1,0 +1,200 @@
+import type { Fighter } from '../entities/Fighter';
+import type { ClassId, SkillSlot } from '../game/data';
+import { CLASSES, COMBAT, PK_COLORS, xpForLevel } from '../game/data';
+
+export interface HudCallbacks {
+  onClassPick(classId: ClassId): void;
+  onSkill(slot: SkillSlot): void;
+  onLeap(): void;
+}
+
+/** DOM HUD: title/class select, combat frames, skill bar, ledger, death. */
+export class Hud {
+  private readonly titleScreen = this.getElement('#title-screen');
+  private readonly lorePanel = this.getElement('#lore-panel');
+  private readonly hudRoot = this.getElement('#hud');
+  private readonly deathScreen = this.getElement('#death-screen');
+  private readonly deathCountdown = this.getElement('#death-countdown');
+  private readonly playerName = this.getElement('#player-name');
+  private readonly playerHp = this.getElement('#player-hp');
+  private readonly playerHpText = this.getElement('#player-hp-text');
+  private readonly playerEn = this.getElement('#player-en');
+  private readonly playerXp = this.getElement('#player-xp');
+  private readonly targetFrame = this.getElement('#target-frame');
+  private readonly targetName = this.getElement('#target-name');
+  private readonly targetHp = this.getElement('#target-hp');
+  private readonly ledgerFlag = this.getElement('#ledger-flag');
+  private readonly ledgerScore = this.getElement('#ledger-score');
+  private readonly killFeed = this.getElement('#kill-feed');
+  private readonly surgeFill = this.getElement('#surge-fill');
+  private readonly surgeButton = this.getElement('#btn-surge');
+  private readonly levelupFlash = this.getElement('#levelup-flash');
+  private readonly cooldownFills: Record<string, HTMLElement> = {
+    leap: this.getElement('#cd-leap'),
+    skill1: this.getElement('#cd-skill1'),
+    skill2: this.getElement('#cd-skill2'),
+  };
+
+  private readonly listeners: Array<() => void> = [];
+
+  constructor(callbacks: HudCallbacks) {
+    for (const card of document.querySelectorAll<HTMLElement>('.class-card')) {
+      const handler = () => {
+        const classId = card.dataset.class as ClassId;
+        callbacks.onClassPick(classId);
+      };
+      card.addEventListener('click', handler);
+      this.listeners.push(() => card.removeEventListener('click', handler));
+    }
+
+    this.bindButton('#lore-toggle', () => {
+      this.lorePanel.hidden = false;
+    });
+    this.bindButton('#lore-close', () => {
+      this.lorePanel.hidden = true;
+    });
+    this.bindButton('#btn-leap', () => callbacks.onLeap());
+    this.bindButton('#btn-skill1', () => callbacks.onSkill('skill1'));
+    this.bindButton('#btn-skill2', () => callbacks.onSkill('skill2'));
+    this.bindButton('#btn-surge', () => callbacks.onSkill('surge'));
+  }
+
+  showTitle(): void {
+    this.titleScreen.hidden = false;
+    this.hudRoot.hidden = true;
+    this.deathScreen.hidden = true;
+  }
+
+  startPlay(classId: ClassId): void {
+    this.titleScreen.hidden = true;
+    this.lorePanel.hidden = true;
+    this.hudRoot.hidden = false;
+    const def = CLASSES[classId];
+    this.getElement('#name-skill1').textContent = def.skill1.name;
+    this.getElement('#name-skill2').textContent = def.skill2.name;
+    this.getElement('#name-surge').textContent = def.surge.name;
+    this.killFeed.replaceChildren();
+  }
+
+  updatePlayer(player: Fighter): void {
+    this.playerName.textContent = `${player.name} · LV ${player.level}`;
+    const hpRatio = Math.max(0, player.hp / player.maxHp);
+    this.playerHp.style.transform = `scaleX(${hpRatio})`;
+    this.playerHpText.textContent = `${Math.max(0, Math.ceil(player.hp))} / ${player.maxHp}`;
+    this.playerEn.style.transform = `scaleX(${player.energy / COMBAT.energyMax})`;
+    const xpNeed = xpForLevel(player.level);
+    this.playerXp.style.transform = `scaleX(${Math.min(1, player.xp / xpNeed)})`;
+
+    // Skill bar state
+    const surgeReady = player.surge >= 100;
+    this.surgeFill.style.height = `${player.surge}%`;
+    this.surgeButton.classList.toggle('surge-ready', surgeReady);
+    this.updateCooldown('leap', player.leapCooldown, COMBAT.leapCooldown);
+    this.updateCooldown(
+      'skill1',
+      player.cooldowns[player.def.skill1.id] ?? 0,
+      player.def.skill1.cooldown,
+    );
+    this.updateCooldown(
+      'skill2',
+      player.cooldowns[player.def.skill2.id] ?? 0,
+      player.def.skill2.cooldown,
+    );
+    this.getElement('#btn-skill1').classList.toggle(
+      'unaffordable',
+      player.energy < player.def.skill1.energy,
+    );
+    this.getElement('#btn-skill2').classList.toggle(
+      'unaffordable',
+      player.energy < player.def.skill2.energy,
+    );
+  }
+
+  updateTarget(target: Fighter | null): void {
+    if (!target || !target.alive) {
+      this.targetFrame.hidden = true;
+      return;
+    }
+    this.targetFrame.hidden = false;
+    this.targetName.textContent = `${target.name} · LV ${target.level}`;
+    this.targetName.style.color = PK_COLORS[target.pkFlag];
+    this.targetHp.style.transform = `scaleX(${Math.max(0, target.hp / target.maxHp)})`;
+  }
+
+  updateLedger(player: Fighter): void {
+    const flag = player.pkFlag;
+    this.ledgerFlag.textContent = `LEDGER · ${flag.toUpperCase()} (${Math.round(player.pkPoints)})`;
+    this.ledgerFlag.style.color = flag === 'black' ? '#c026ff' : PK_COLORS[flag];
+    this.ledgerScore.textContent = `☠ ${player.kills} · ✝ ${player.deaths}`;
+  }
+
+  addKillFeed(text: string, involvesPlayer: boolean): void {
+    const item = document.createElement('li');
+    item.textContent = text;
+    if (involvesPlayer) item.classList.add('feed-you');
+    this.killFeed.prepend(item);
+    while (this.killFeed.children.length > 5) {
+      this.killFeed.lastElementChild?.remove();
+    }
+  }
+
+  flashLevelUp(level: number): void {
+    this.levelupFlash.textContent = `LEVEL ${level}`;
+    this.levelupFlash.hidden = false;
+    this.levelupFlash.animate(
+      [
+        { opacity: 0, transform: 'translateX(-50%) scale(0.7)' },
+        { opacity: 1, transform: 'translateX(-50%) scale(1.08)', offset: 0.25 },
+        { opacity: 1, transform: 'translateX(-50%) scale(1)', offset: 0.7 },
+        { opacity: 0, transform: 'translateX(-50%) scale(1)' },
+      ],
+      { duration: 1600, easing: 'ease-out' },
+    ).onfinish = () => {
+      this.levelupFlash.hidden = true;
+    };
+  }
+
+  showDeath(): void {
+    this.deathScreen.hidden = false;
+  }
+
+  updateDeathCountdown(seconds: number): void {
+    this.deathCountdown.textContent = Math.ceil(seconds).toString();
+  }
+
+  hideDeath(): void {
+    this.deathScreen.hidden = true;
+  }
+
+  pulseDamage(): void {
+    this.playerHp.animate(
+      [{ filter: 'brightness(2.4)' }, { filter: 'brightness(1)' }],
+      { duration: 180, easing: 'ease-out' },
+    );
+  }
+
+  dispose(): void {
+    for (const remove of this.listeners) remove();
+  }
+
+  private updateCooldown(key: string, remaining: number, total: number): void {
+    const ratio = total > 0 ? Math.min(1, remaining / total) : 0;
+    this.cooldownFills[key].style.height = `${ratio * 100}%`;
+  }
+
+  private bindButton(selector: string, handler: () => void): void {
+    const element = this.getElement(selector);
+    const wrapped = (event: Event) => {
+      event.preventDefault();
+      handler();
+    };
+    element.addEventListener('click', wrapped);
+    this.listeners.push(() => element.removeEventListener('click', wrapped));
+  }
+
+  private getElement(selector: string): HTMLElement {
+    const element = document.querySelector<HTMLElement>(selector);
+    if (!element) throw new Error(`Missing HUD element: ${selector}`);
+    return element;
+  }
+}
