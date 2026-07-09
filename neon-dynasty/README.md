@@ -62,9 +62,11 @@ randomness flows through a seeded RNG.
 
 ## Asset note
 
-All graphics are procedural (geometry, canvas textures, shader-free materials +
-UnrealBloom) and all SFX are synthesized WebAudio — external 3D/image/audio
-generation APIs were unavailable at build time (credential probe: all keys MISSING),
-so the premium-asset pipeline falls back per the director skill's sourcing gate.
-Swapping hero characters for generated GLB rigs via `threejs-3d-generator` is the
-natural next upgrade.
+Characters are AI-generated: concept art per class converted to textured GLB
+meshes with a shared 24-bone humanoid rig and skeletal animation (a run cycle
+plus a class attack clip — blade spin / archery shot / spell cast), streamed in
+at runtime and cloned per fighter. The floor, tower facades, and the panoramic
+Jade Meridian skyline (broken Array ring included) are AI-generated plates in
+`public/textures/`. Procedural rigs remain as an automatic fallback when the
+GLBs can't load — and in `?lowfx` mode, which CI uses so software-GL test runs
+stay fast and deterministic. All SFX are synthesized WebAudio.

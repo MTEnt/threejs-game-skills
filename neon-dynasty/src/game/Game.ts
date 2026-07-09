@@ -8,6 +8,7 @@ import {
   type PostPipeline,
 } from '../core/Renderer';
 import { Fighter, type FighterEvents } from '../entities/Fighter';
+import { GlbCharacterLibrary } from '../entities/GlbCharacters';
 import { LootOrb, type ShardType } from '../entities/LootOrb';
 import { AudioSystem } from '../systems/AudioSystem';
 import { BotController, type BotGameApi } from '../systems/BotAI';
@@ -62,6 +63,7 @@ export class Game {
   private readonly rngRef = () => this.rng();
 
   private readonly arena: CityArena;
+  private readonly glbLibrary = new GlbCharacterLibrary();
   private readonly vfx = new VfxSystem(this.rngRef);
   private readonly nameplates = new NameplateSystem();
   private readonly audio = new AudioSystem(this.rngRef);
@@ -128,9 +130,11 @@ export class Game {
     // Scene dressing
     this.scene.background = new THREE.Color('#0a0716');
     this.scene.fog = new THREE.Fog('#140b26', 42, 130);
-    const hemisphere = new THREE.HemisphereLight('#6d7cff', '#1c1029', 1.0);
+    // The floor material carries its own darkening tint, so scene light can
+    // run hot enough to actually light the characters.
+    const hemisphere = new THREE.HemisphereLight('#7d8cff', '#241535', 1.45);
     this.scene.add(hemisphere);
-    const moon = new THREE.DirectionalLight('#8fb4ff', 1.15);
+    const moon = new THREE.DirectionalLight('#a8c4ff', 1.6);
     moon.position.set(-18, 30, 14);
     moon.castShadow = true;
     moon.shadow.mapSize.set(2048, 2048);
@@ -162,6 +166,13 @@ export class Game {
     this.scene.add(this.targetRing);
 
     this.spawnBots();
+
+    // AI-generated animated bodies stream in and upgrade fighters in place.
+    // ?lowfx (CI / software GL) stays on the cheap procedural rigs.
+    if (!new URLSearchParams(window.location.search).has('lowfx')) {
+      void this.glbLibrary.load().then(() => this.upgradeFighterVisuals());
+    }
+
     this.hud.showTitle();
     this.cameraRig.snapTo(this.titleCameraTarget.set(0, 0, 4));
     resizeRenderer(this.renderer, this.camera, this.tuning.maxDpr, this.post);
@@ -295,6 +306,16 @@ export class Game {
     }
   }
 
+  /** Attach generated animated bodies to any fighter still on primitives. */
+  private upgradeFighterVisuals(): void {
+    if (!this.glbLibrary.ready) return;
+    for (const fighter of this.fighters) {
+      if (fighter.glbRig) continue;
+      const rig = this.glbLibrary.createRig(fighter.def.id);
+      if (rig) fighter.attachGlbRig(rig);
+    }
+  }
+
   private startRun(classId: ClassId): void {
     void this.audio.unlock();
     this.audio.uiClick();
@@ -308,6 +329,8 @@ export class Game {
     }
     const player = new Fighter('YOU', classId);
     player.isPlayer = true;
+    const playerRig = this.glbLibrary.createRig(classId);
+    if (playerRig) player.attachGlbRig(playerRig);
     const pad = ARENA.spawnPads[Math.floor(this.rng() * ARENA.spawnPads.length)];
     player.respawn(this.scratch.set(pad.x, 0, pad.z));
     this.scene.add(player.group);
@@ -542,12 +565,21 @@ export class Game {
     if (totalDamage <= 0) {
       this.gainXp(killer, killXp);
     } else {
+      // Killer floor of 30% keeps last hits meaningful; the remainder is
+      // split among assisters so total XP always sums to exactly 100%.
+      const killerDealt = victim.damageContributors.get(killer.id) ?? 0;
+      const killerShare = Math.max(killerDealt / totalDamage, 0.3);
+      const othersDealt = totalDamage - killerDealt;
       for (const [contributorId, dealt] of victim.damageContributors) {
         const contributor = this.fighters.find((f) => f.id === contributorId);
         if (!contributor || !contributor.alive) continue;
-        // Killer floor of 30% keeps last hits meaningful.
-        const share = contributor === killer ? Math.max(dealt / totalDamage, 0.3) : dealt / totalDamage;
-        this.gainXp(contributor, killXp * share);
+        const share =
+          contributor === killer
+            ? killerShare
+            : othersDealt > 0
+              ? (1 - killerShare) * (dealt / othersDealt)
+              : 0;
+        if (share > 0) this.gainXp(contributor, killXp * share);
       }
     }
     victim.damageContributors.clear();
@@ -596,9 +628,16 @@ export class Game {
   private respawnFighter(fighter: Fighter): void {
     const pad = this.pickSpawnPad(fighter);
     // Rubber-band: AI adepts respawn no more than one level above the player,
-    // so the lobby can't snowball out of reach while you're learning.
+    // so the lobby can't snowball out of reach while you're learning. Clamp
+    // banked XP too, or residual progress re-levels them right past the clamp.
     if (!fighter.isPlayer && this.player) {
       fighter.level = Math.min(fighter.level, this.player.level + 1);
+      fighter.xp = Math.min(fighter.xp, Math.max(0, xpForLevel(fighter.level) - 1));
+      // Keep the loot loop alive: a respawning adept re-arms with one shard.
+      if (fighter.shardsAtk + fighter.shardsHp === 0) {
+        if (this.rng() > 0.5) fighter.shardsAtk = 1;
+        else fighter.shardsHp = 1;
+      }
     }
     fighter.respawn(this.scratch.set(pad.x, 0, pad.z));
     this.vfx.groundRing(fighter.position, '#35e0ff', 2.6, 0.55);
@@ -654,7 +693,10 @@ export class Game {
     if (!fighter.spendEnergy(skill.energy)) return false;
     fighter.cooldowns[skill.id] = skill.cooldown;
     fighter.markCombat();
-    if (skill.id !== 'mend-protocol') fighter.protectTimer = 0;
+    if (skill.id !== 'mend-protocol') {
+      fighter.protectTimer = 0;
+      fighter.glbRig?.playAttack(0.9);
+    }
 
     switch (skill.id) {
       case 'line-cutter': {
@@ -827,6 +869,26 @@ export class Game {
         a.position.z -= nz * push;
         b.position.x += nx * push;
         b.position.z += nz * push;
+        this.resolveStatics(a);
+        this.resolveStatics(b);
+      }
+    }
+  }
+
+  /** Re-apply arena bounds + obstacle colliders after any external shove. */
+  private resolveStatics(fighter: Fighter): void {
+    const margin = ARENA.halfSize - 0.8;
+    fighter.position.x = THREE.MathUtils.clamp(fighter.position.x, -margin, margin);
+    fighter.position.z = THREE.MathUtils.clamp(fighter.position.z, -margin, margin);
+    for (const obstacle of this.arena.obstacles) {
+      const dx = fighter.position.x - obstacle.x;
+      const dz = fighter.position.z - obstacle.z;
+      const rr = obstacle.r + 0.55;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < rr * rr && distSq > 0.0001) {
+        const d = Math.sqrt(distSq);
+        fighter.position.x = obstacle.x + (dx / d) * rr;
+        fighter.position.z = obstacle.z + (dz / d) * rr;
       }
     }
   }

@@ -39,9 +39,9 @@ await shoot('combat-desktop', { width: 1280, height: 720 }, async (page) => {
   await enterPlay(page, 'ronin');
   // Stage at the plaza where the PK ecology brawls, then join with the surge.
   await page.evaluate(() => window.__THREE_GAME_TEST_HOOKS__?.setState('complete'));
-  await page.waitForTimeout(7_000);
+  await page.waitForTimeout(6_000);
   await page.keyboard.press('KeyF').catch(() => {});
-  await page.waitForTimeout(900);
+  await page.waitForTimeout(2_800); // let the slam flash settle before the shot
 });
 
 await shoot('seraph-desktop', { width: 1280, height: 720 }, async (page) => {

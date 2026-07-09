@@ -22,7 +22,9 @@ export class CameraRig {
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
-    private readonly offset = new THREE.Vector3(0, 16.5, 11),
+    // Higher and steeper than a classic chase cam: balances visibility on
+    // the camera side of the player so bots can't fire from below-screen.
+    private readonly offset = new THREE.Vector3(0, 18, 10),
   ) {}
 
   addTrauma(amount: number): void {

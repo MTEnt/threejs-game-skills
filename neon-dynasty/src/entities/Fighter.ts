@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { ClassDef, ClassId, PkFlag } from '../game/data';
 import { ARENA, CLASSES, COMBAT, pkFlagFor } from '../game/data';
 import { createCharacterRig, type CharacterRig } from './CharacterMesh';
+import type { GlbRig } from './GlbCharacters';
 
 export interface Obstacle {
   x: number;
@@ -24,9 +25,12 @@ export class Fighter {
   readonly rig: CharacterRig;
   readonly group: THREE.Group;
   readonly hitProxy: THREE.Mesh;
+  /** AI-generated animated body; procedural rig stays as fallback. */
+  glbRig: GlbRig | null = null;
 
   alive = true;
   isPlayer = false;
+  private movedThisFrame = false;
 
   // Progression
   level = 1;
@@ -154,6 +158,14 @@ export class Fighter {
     if (this.attackIntent) this.destination = null;
   }
 
+  /** Swap visuals to a generated animated body (procedural rig hides). */
+  attachGlbRig(rig: GlbRig): void {
+    if (this.glbRig) return;
+    this.glbRig = rig;
+    this.rig.body.visible = false;
+    this.group.add(rig.root);
+  }
+
   tryLeap(toward: THREE.Vector3, events: FighterEvents): boolean {
     if (!this.alive || this.airborne || this.leapCooldown > 0) return false;
     this.leapFrom.copy(this.position);
@@ -176,6 +188,7 @@ export class Fighter {
 
   update(delta: number, events: FighterEvents, obstacles: Obstacle[]): void {
     if (!this.alive) return;
+    this.movedThisFrame = false;
 
     // Timers
     this.leapCooldown = Math.max(0, this.leapCooldown - delta);
@@ -230,6 +243,7 @@ export class Fighter {
         if (this.attackTimer <= 0) {
           this.attackTimer = this.def.attackInterval;
           this.attackAnim = 1;
+          this.glbRig?.playAttack(Math.min(this.def.attackInterval / this.hasteFactor, 1.1));
           events.requestAuto(this, this.target);
         }
       } else {
@@ -273,6 +287,7 @@ export class Fighter {
   }
 
   dispose(): void {
+    this.glbRig?.dispose();
     this.rig.dispose();
   }
 
@@ -304,6 +319,7 @@ export class Fighter {
     this.scratch.normalize();
     this.facing = Math.atan2(this.scratch.x, this.scratch.z);
     this.position.addScaledVector(this.scratch, step);
+    this.movedThisFrame = true;
     this.runPhase += delta * this.moveSpeed * 1.6;
 
     const margin = ARENA.halfSize - 0.8;
@@ -326,6 +342,17 @@ export class Fighter {
 
   private animate(delta: number): void {
     this.group.rotation.y = this.facing;
+
+    if (this.glbRig) {
+      this.glbRig.update(delta, {
+        moving: this.movedThisFrame,
+        speedRatio: THREE.MathUtils.clamp(this.moveSpeed / 8.5, 0, 1),
+        airborne: this.airborne,
+        attackAnim: this.attackAnim,
+        dead: !this.alive,
+      });
+      return;
+    }
 
     const moving = this.destination !== null || (this.attackIntent && this.attackAnim <= 0);
     const swing = moving && !this.airborne ? Math.sin(this.runPhase) * 0.55 : 0;

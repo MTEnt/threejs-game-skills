@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Fighter } from '../entities/Fighter';
 import type { LootOrb } from '../entities/LootOrb';
 import type { SkillSlot } from '../game/data';
-import { ARENA } from '../game/data';
+import { ARENA, COMBAT } from '../game/data';
 
 /** Surface the bot controller needs from the game orchestrator. */
 export interface BotGameApi {
@@ -97,8 +97,9 @@ export class BotController {
         if (dist <= surgeRange) api.useSkill(self, 'surge');
       }
 
-      // Skills when in range.
-      if (dist <= self.def.attackRange + 1) {
+      // Skills when in range — capped like autos so nothing arrives from
+      // beyond the visible screen edge.
+      if (dist <= Math.min(self.def.attackRange, COMBAT.botMaxAttackRange) + 1) {
         if (api.rng() < 0.55) api.useSkill(self, 'skill1');
         else if (self.def.id === 'vector' && api.rng() < 0.4) api.useSkill(self, 'skill2');
         else if (self.def.id === 'ronin' && api.rng() < 0.25) api.useSkill(self, 'skill2');

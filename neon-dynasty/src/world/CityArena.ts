@@ -26,79 +26,48 @@ export function createCityArena(rng: () => number): CityArena {
   const lanterns: THREE.Group[] = [];
   const half = ARENA.halfSize;
 
-  // --- Floor: asphalt + flux-bleed grid + plaza rings, glowing via emissiveMap.
-  const floorCanvas = document.createElement('canvas');
-  floorCanvas.width = 1024;
-  floorCanvas.height = 1024;
-  const ctx = floorCanvas.getContext('2d');
-  if (!ctx) throw new Error('Could not create floor texture context.');
-  ctx.fillStyle = '#181a2c';
-  ctx.fillRect(0, 0, 1024, 1024);
-  // Patchy asphalt
-  for (let i = 0; i < 700; i += 1) {
-    ctx.fillStyle = `rgba(255,255,255,${rng() * 0.05})`;
-    ctx.fillRect(rng() * 1024, rng() * 1024, 2 + rng() * 26, 2 + rng() * 26);
-  }
-  for (let i = 0; i < 250; i += 1) {
-    ctx.fillStyle = `rgba(8,8,20,${0.2 + rng() * 0.4})`;
-    ctx.fillRect(rng() * 1024, rng() * 1024, 2 + rng() * 18, 2 + rng() * 18);
-  }
-  // Flux grid seams
-  ctx.strokeStyle = 'rgba(53, 224, 255, 0.30)';
-  ctx.lineWidth = 2;
-  const cell = 1024 / 15;
-  for (let i = 0; i <= 15; i += 1) {
-    ctx.beginPath();
-    ctx.moveTo(i * cell, 0);
-    ctx.lineTo(i * cell, 1024);
-    ctx.moveTo(0, i * cell);
-    ctx.lineTo(1024, i * cell);
-    ctx.stroke();
-  }
-  // Plaza: concentric rings over the ring-core
-  ctx.strokeStyle = 'rgba(88, 255, 196, 0.85)';
-  for (const [radius, width] of [
-    [170, 6],
-    [120, 3],
-    [64, 3],
-    [28, 8],
-  ] as const) {
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ctx.arc(512, 512, radius, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  // Radial cracks bleeding flux out of the buried core
-  ctx.strokeStyle = 'rgba(88, 255, 196, 0.4)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 9; i += 1) {
-    const angle = (i / 9) * Math.PI * 2 + rng() * 0.4;
-    ctx.beginPath();
-    ctx.moveTo(512 + Math.cos(angle) * 30, 512 + Math.sin(angle) * 30);
-    let radius = 30;
-    let a = angle;
-    while (radius < 170 + rng() * 260) {
-      radius += 26 + rng() * 30;
-      a += (rng() - 0.5) * 0.5;
-      ctx.lineTo(512 + Math.cos(a) * radius, 512 + Math.sin(a) * radius);
-    }
-    ctx.stroke();
-  }
-
-  const floorTexture = new THREE.CanvasTexture(floorCanvas);
+  // --- Floor: AI-generated flux-cracked asphalt, self-lit where it glows.
+  const textureLoader = new THREE.TextureLoader();
+  const floorTexture = textureLoader.load('textures/floor-texture.png');
   floorTexture.colorSpace = THREE.SRGBColorSpace;
+  floorTexture.wrapS = THREE.RepeatWrapping;
+  floorTexture.wrapT = THREE.RepeatWrapping;
+  floorTexture.repeat.set(3, 3);
   const floorMaterial = new THREE.MeshStandardMaterial({
     map: floorTexture,
+    color: new THREE.Color('#8a8fa6'),
     emissiveMap: floorTexture,
-    emissive: new THREE.Color('#7dffd9'),
-    emissiveIntensity: 0.38,
-    roughness: 0.42,
-    metalness: 0.25,
+    emissive: new THREE.Color('#9fe8d4'),
+    emissiveIntensity: 0.12,
+    roughness: 0.5,
+    metalness: 0.2,
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, half * 2), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
+
+  // Plaza identity: concentric jade rings over the buried ring-core.
+  const plazaRingMaterial = new THREE.MeshBasicMaterial({
+    color: '#58ffc4',
+    transparent: true,
+    opacity: 0.13,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  for (const [radius, width] of [
+    [4.2, 0.16],
+    [10.2, 0.1],
+  ] as const) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(radius - width, radius + width, 72),
+      plazaRingMaterial,
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
+    group.add(ring);
+  }
 
   // Outer apron so the world doesn't end at the playfield edge.
   const apron = new THREE.Mesh(
@@ -109,28 +78,12 @@ export function createCityArena(rng: () => number): CityArena {
   apron.position.y = -0.02;
   group.add(apron);
 
-  // --- Shared window texture for towers.
-  const windowCanvas = document.createElement('canvas');
-  windowCanvas.width = 128;
-  windowCanvas.height = 256;
-  const wctx = windowCanvas.getContext('2d');
-  if (!wctx) throw new Error('Could not create window texture context.');
-  wctx.fillStyle = '#05060c';
-  wctx.fillRect(0, 0, 128, 256);
-  for (let y = 8; y < 248; y += 14) {
-    for (let x = 8; x < 120; x += 12) {
-      const lit = rng();
-      if (lit > 0.55) {
-        const color = lit > 0.92 ? NEON[Math.floor(rng() * NEON.length)] : '#ffd9a0';
-        wctx.fillStyle = color;
-        wctx.globalAlpha = 0.35 + rng() * 0.65;
-        wctx.fillRect(x, y, 7, 9);
-      }
-    }
-  }
-  wctx.globalAlpha = 1;
-  const windowTexture = new THREE.CanvasTexture(windowCanvas);
-  windowTexture.colorSpace = THREE.SRGBColorSpace;
+  // --- Shared AI-generated facade texture for towers (cloned per tower so
+  // each gets its own repeat/offset without duplicating the image).
+  const facadeTexture = textureLoader.load('textures/facade-texture.png');
+  facadeTexture.colorSpace = THREE.SRGBColorSpace;
+  facadeTexture.wrapS = THREE.RepeatWrapping;
+  facadeTexture.wrapT = THREE.RepeatWrapping;
 
   // --- Perimeter towers with signage.
   const towerMaterialBase = new THREE.MeshStandardMaterial({
@@ -145,11 +98,16 @@ export function createCityArena(rng: () => number): CityArena {
     const radius = half + 7 + rng() * 14;
     const width = 5 + rng() * 6;
     const height = 14 + rng() * 24;
+    const towerFacade = facadeTexture.clone();
+    towerFacade.needsUpdate = true;
+    towerFacade.repeat.set(Math.max(1, Math.round(width / 6)), Math.max(1, Math.round(height / 11)));
+    towerFacade.offset.set(rng(), rng());
     const windowMaterial = new THREE.MeshStandardMaterial({
-      color: '#0a0c16',
-      emissiveMap: windowTexture,
+      color: '#3a3f55',
+      map: towerFacade,
+      emissiveMap: towerFacade,
       emissive: new THREE.Color('#ffffff'),
-      emissiveIntensity: 1.0,
+      emissiveIntensity: 0.85,
       roughness: 0.5,
       metalness: 0.3,
     });
@@ -300,7 +258,7 @@ export function createCityArena(rng: () => number): CityArena {
     new THREE.MeshStandardMaterial({
       color: '#0f2b22',
       emissive: new THREE.Color('#58ffc4'),
-      emissiveIntensity: 1.6,
+      emissiveIntensity: 0.45,
       roughness: 0.3,
       metalness: 0.5,
     }),
@@ -308,7 +266,7 @@ export function createCityArena(rng: () => number): CityArena {
   core.position.y = 0.25;
   group.add(core);
   obstacles.push({ x: 0, z: 0, r: 1.6 });
-  const coreLight = new THREE.PointLight('#58ffc4', 7, 18, 2);
+  const coreLight = new THREE.PointLight('#58ffc4', 5, 16, 2);
   coreLight.position.set(0, 3, 0);
   group.add(coreLight);
 
@@ -319,9 +277,9 @@ export function createCityArena(rng: () => number): CityArena {
     metalness: 0.45,
   });
   const wallTrimMaterial = new THREE.MeshStandardMaterial({
-    color: '#35e0ff',
+    color: '#0c2830',
     emissive: new THREE.Color('#35e0ff'),
-    emissiveIntensity: 1.2,
+    emissiveIntensity: 0.15,
   });
   const wallLength = half * 2 + 3;
   for (let side = 0; side < 4; side += 1) {
@@ -344,11 +302,11 @@ export function createCityArena(rng: () => number): CityArena {
     group.add(wall);
     const trim = new THREE.Mesh(
       horizontal
-        ? new THREE.BoxGeometry(wallLength, 0.08, 0.5)
-        : new THREE.BoxGeometry(0.5, 0.08, wallLength),
+        ? new THREE.BoxGeometry(wallLength, 0.05, 0.28)
+        : new THREE.BoxGeometry(0.28, 0.05, wallLength),
       wallTrimMaterial,
     );
-    trim.position.copy(wall.position).setY(1.44);
+    trim.position.copy(wall.position).setY(1.43);
     group.add(trim);
   }
 
@@ -382,51 +340,23 @@ export function createCityArena(rng: () => number): CityArena {
     lanterns.push(lantern);
   }
 
-  // --- The shattered Array: a broken jade ring arcing across the night sky.
-  const arc = new THREE.Mesh(
-    new THREE.TorusGeometry(85, 2.2, 8, 64, Math.PI * 0.75),
+  // --- The Jade Meridian: an AI-painted skyline cylinder wraps the district,
+  // broken Array ring and all. Fog-exempt so it reads at any distance.
+  const skylineTexture = textureLoader.load('textures/skyline-backdrop.png');
+  skylineTexture.colorSpace = THREE.SRGBColorSpace;
+  skylineTexture.wrapS = THREE.RepeatWrapping;
+  skylineTexture.repeat.set(3, 1);
+  const skyline = new THREE.Mesh(
+    new THREE.CylinderGeometry(150, 150, 95, 48, 1, true),
     new THREE.MeshBasicMaterial({
-      color: '#2b8f6f',
-      transparent: true,
-      opacity: 0.55,
+      map: skylineTexture,
+      side: THREE.BackSide,
       fog: false,
+      toneMapped: false,
     }),
   );
-  arc.position.set(-20, -18, -95);
-  arc.rotation.set(0.35, 0.15, 0.5);
-  group.add(arc);
-  // Debris chunks trailing off the break.
-  const debrisMaterial = new THREE.MeshBasicMaterial({
-    color: '#2b8f6f',
-    transparent: true,
-    opacity: 0.4,
-    fog: false,
-  });
-  for (let i = 0; i < 14; i += 1) {
-    const chunk = new THREE.Mesh(new THREE.OctahedronGeometry(0.8 + rng() * 2.2), debrisMaterial);
-    chunk.position.set(-70 + rng() * 60, 38 + rng() * 26, -95 + rng() * 24);
-    chunk.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-    group.add(chunk);
-  }
-
-  // --- Starfield.
-  const starCount = 260;
-  const starPositions = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i += 1) {
-    const theta = rng() * Math.PI * 2;
-    const y = 30 + rng() * 90;
-    const radius = 60 + rng() * 120;
-    starPositions[i * 3] = Math.cos(theta) * radius;
-    starPositions[i * 3 + 1] = y;
-    starPositions[i * 3 + 2] = Math.sin(theta) * radius;
-  }
-  const starGeometry = new THREE.BufferGeometry();
-  starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-  const stars = new THREE.Points(
-    starGeometry,
-    new THREE.PointsMaterial({ color: '#8ea4ff', size: 0.5, fog: false }),
-  );
-  group.add(stars);
+  skyline.position.y = 34;
+  group.add(skyline);
 
   return {
     group,

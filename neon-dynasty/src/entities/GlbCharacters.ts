@@ -29,6 +29,8 @@ export interface GlbRigState {
   dead: boolean;
 }
 
+const BASE_SCALE = 1.24;
+
 const loader = new GLTFLoader();
 
 function loadGltf(url: string): Promise<GLTF> {
@@ -50,7 +52,7 @@ function applyNightMaterials(root: THREE.Object3D): void {
       if (standard.isMeshStandardMaterial && standard.map) {
         standard.emissiveMap = standard.map;
         standard.emissive = new THREE.Color('#ffffff');
-        standard.emissiveIntensity = 0.22;
+        standard.emissiveIntensity = 0.45;
         standard.roughness = Math.min(standard.roughness, 0.85);
       }
     }
@@ -111,8 +113,9 @@ export class GlbRig {
 
   constructor(asset: ClassAssets) {
     this.root = cloneSkeleton(asset.scene) as THREE.Group;
-    // Concept characters are ~1.7u; the game's silhouette target is ~1.85u.
-    this.root.scale.setScalar(1.09);
+    // Concept characters are ~1.7u; scale up for a chunky, readable
+    // Conquer-style silhouette under the high camera.
+    this.root.scale.setScalar(BASE_SCALE);
     this.mixer = new THREE.AnimationMixer(this.root);
     this.runAction = this.mixer.clipAction(asset.runClip);
     this.runAction.play();
@@ -160,7 +163,7 @@ export class GlbRig {
     this.breathe += delta;
     const idle = 1 - this.runAction.getEffectiveWeight();
     const puff = 1 + Math.sin(this.breathe * 2.1) * 0.008 * idle;
-    this.root.scale.set(1.09, 1.09 * puff, 1.09);
+    this.root.scale.set(BASE_SCALE, BASE_SCALE * puff, BASE_SCALE);
 
     this.mixer.update(delta);
   }
