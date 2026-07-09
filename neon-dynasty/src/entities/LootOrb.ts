@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { COMBAT } from '../game/data';
 import { disposeObject3D } from '../utils/dispose';
 
 export type ShardType = 'atk' | 'hp';
@@ -14,6 +15,8 @@ export class LootOrb {
   readonly radius = 0.6;
   active = true;
 
+  /** Unclaimed shards fade back into the ring-core (anti-litter). */
+  ttl: number = COMBAT.orbTtlSeconds;
   private readonly bobOffset: number;
 
   constructor(
@@ -43,10 +46,17 @@ export class LootOrb {
     this.group.position.y = 0.7;
   }
 
-  update(delta: number, elapsed: number): void {
+  update(delta: number, elapsed: number, lifeDelta = 0): void {
     if (!this.active) return;
+    this.ttl -= lifeDelta;
+    if (this.ttl <= 0) {
+      this.collect();
+      return;
+    }
     this.group.rotation.y += delta * 2.2;
     this.group.position.y = 0.7 + Math.sin(elapsed * 2.4 + this.bobOffset) * 0.14;
+    // Blink in the last three seconds so the despawn reads as fair.
+    this.group.visible = this.ttl > 3 || Math.sin(this.ttl * 12) > -0.3;
   }
 
   collect(): void {

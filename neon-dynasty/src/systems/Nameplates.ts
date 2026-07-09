@@ -44,7 +44,8 @@ export class NameplateSystem {
       if (!fighter.alive) continue;
 
       plate.sprite.position.copy(fighter.position);
-      plate.sprite.position.y = fighter.position.y + 2.25;
+      // Per-fighter height jitter keeps plates of adjacent fighters legible.
+      plate.sprite.position.y = fighter.position.y + 2.25 + (fighter.id % 3) * 0.24;
 
       const hpRatio = Math.max(0, fighter.hp / fighter.maxHp);
       const key = `${fighter.pkFlag}|${Math.round(hpRatio * 50)}|${fighter.level}|${fighter.protectTimer > 0 ? 1 : 0}`;

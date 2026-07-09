@@ -113,7 +113,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     lineage: 'The Choir of the Grid',
     tagline: 'The Array is broken. We are what it prays through now.',
     baseHp: 760,
-    baseDamage: 70,
+    baseDamage: 80,
     attackInterval: 1.5,
     attackRange: 13,
     moveSpeed: 7.2,
@@ -126,7 +126,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       energy: 35,
       cooldown: 3,
       range: 13,
-      description: '220% lightning; chains to 2 nearby enemies at 65%.',
+      description: '240% lightning; chains to 2 nearby enemies at 65%.',
     },
     skill2: {
       id: 'mend-protocol',
@@ -134,7 +134,7 @@ export const CLASSES: Record<ClassId, ClassDef> = {
       energy: 40,
       cooldown: 8,
       range: 0,
-      description: 'The congregation knits flesh: heal 30% max HP.',
+      description: 'The congregation knits flesh: heal 35% max HP.',
     },
     surge: {
       id: 'overload',
@@ -176,6 +176,14 @@ export const COMBAT = {
   respawnSeconds: 3,
   spawnProtectSeconds: 2,
   lootPickupRadius: 1.3,
+  /** Fraction of current-level XP progress lost on death. */
+  xpDeathPenalty: 0.25,
+  /** Dropped shards fade back into the ring-core after this many seconds. */
+  orbTtlSeconds: 20,
+  /** AI fighters stop hoarding shards past this stack (anti-snowball). */
+  botShardCap: 8,
+  /** AI fighters only open fire from roughly on-screen distance. */
+  botMaxAttackRange: 12.5,
 } as const;
 
 export function xpForLevel(level: number): number {
@@ -213,13 +221,13 @@ export const BOT_NAMES: Array<{ name: string; classId: ClassId }> = [
 ];
 
 export const ARENA = {
-  halfSize: 30,
+  halfSize: 36,
   plazaRadius: 10,
   spawnPads: [
-    { x: -18, z: -18 },
-    { x: 18, z: -18 },
-    { x: -18, z: 18 },
-    { x: 18, z: 18 },
+    { x: -27, z: -27 },
+    { x: 27, z: -27 },
+    { x: -27, z: 27 },
+    { x: 27, z: 27 },
   ],
 } as const;
 

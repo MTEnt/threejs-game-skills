@@ -45,6 +45,8 @@ export class Fighter {
   deaths = 0;
 
   // Combat state
+  /** Damage dealt to this fighter since spawn, by attacker id (assist XP). */
+  readonly damageContributors = new Map<number, number>();
   target: Fighter | null = null;
   attackIntent = false;
   attackTimer = 0;
@@ -216,8 +218,13 @@ export class Fighter {
       this.reacquireTimer <= 0 &&
       !this.target.airborne
     ) {
+      // Bots engage only from (roughly) on-screen range; the player keeps the
+      // full spec range. Taking tracer fire from offscreen actors is unfair.
+      const range = this.isPlayer
+        ? this.def.attackRange
+        : Math.min(this.def.attackRange, COMBAT.botMaxAttackRange);
       const dist = this.distanceTo(this.target);
-      if (dist <= this.def.attackRange) {
+      if (dist <= range) {
         this.destination = null;
         this.facing = this.angleTo(this.target.position);
         if (this.attackTimer <= 0) {
@@ -258,6 +265,7 @@ export class Fighter {
     this.hasteFactor = 1;
     this.nextHitBonus = 0;
     this.overloadTicks = 0;
+    this.damageContributors.clear();
     this.protectTimer = COMBAT.spawnProtectSeconds;
     this.group.position.copy(at);
     this.group.position.y = 0;

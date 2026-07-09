@@ -15,7 +15,7 @@ export interface BotGameApi {
   aggression: number;
 }
 
-const AGGRO_RADIUS = 20;
+const AGGRO_RADIUS = 16;
 
 /**
  * FSM adept: roam the district, pick fights (bots fight each other too — the
@@ -42,11 +42,6 @@ export class BotController {
       self.setTarget(null, false);
       self.destination = null;
       return;
-    }
-
-    // Surge is never wasted sitting full.
-    if (self.surge >= 100) {
-      api.useSkill(self, 'surge');
     }
 
     const hurt = self.hp / self.maxHp;
@@ -96,6 +91,12 @@ export class BotController {
 
       self.setTarget(target, true);
 
+      // Surge only lands with a live target in payoff range — no wasted casts.
+      if (self.surge >= 100) {
+        const surgeRange = self.def.id === 'ronin' ? 9 : self.def.id === 'seraph' ? 10 : 14;
+        if (dist <= surgeRange) api.useSkill(self, 'surge');
+      }
+
       // Skills when in range.
       if (dist <= self.def.attackRange + 1) {
         if (api.rng() < 0.55) api.useSkill(self, 'skill1');
@@ -130,7 +131,7 @@ export class BotController {
       let score = -dist;
       if (other.pkFlag === 'black') score += 14; // bounty hunting
       if (other.pkFlag === 'red') score += 5;
-      if (other.hp / other.maxHp < 0.4) score += 6; // finish the wounded
+      if (other.hp / other.maxHp < 0.4) score += 2; // finish the wounded (kept mild: assist XP handles the rest)
       if (score > bestScore) {
         bestScore = score;
         best = other;

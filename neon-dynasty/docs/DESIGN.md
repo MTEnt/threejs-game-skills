@@ -58,12 +58,12 @@ All combat math lives in `src/game/data.ts`; these are the tuned baselines.
 | --- | --- | --- | --- |
 | Role | Gap-close berserker | Kiting sniper | Burst caster / sustain |
 | HP (lvl 1) | 900 | 700 | 760 |
-| Auto damage | 120 ± 15% | 95 ± 15% | 70 ± 15% |
+| Auto damage | 120 ± 15% | 95 ± 15% | 80 ± 15% |
 | Attack interval | 1.0s | 1.25s | 1.5s |
 | Attack range | 2.2 | 16 | 13 |
 | Move speed | 7.2 | 8.5 | 7.2 |
-| Skill 1 | Line Cutter: 150% dmg, 9u line pierce, 30 EN, 2.5s CD | Scatter Volley: 5 bolts × 70% in 40° cone, 30 EN, 3s CD | Thunderlash: 220% dmg chains to 2 extra targets at 65%, 35 EN, 3s CD |
-| Skill 2 | Rift Step: leap resets + next hit +80%, 25 EN, 6s CD | Pin Shot: 130% dmg + 1.2s slow-lock, 25 EN, 5s CD | Mend Protocol: heal 30% max HP, 40 EN, 8s CD |
+| Skill 1 | Line Cutter: 150% dmg, 9u line pierce, 30 EN, 2.5s CD | Scatter Volley: up to 5 bolts × 70%, one per unique enemy in a 40° cone (never stacked on one target), 30 EN, 3s CD | Thunderlash: 240% dmg chains to 2 extra targets at 65%, 35 EN, 3s CD |
+| Skill 2 | Rift Step: leap resets + next hit +80%, 25 EN, 6s CD | Pin Shot: 130% dmg + 1.2s slow-lock, 25 EN, 5s CD | Mend Protocol: heal 35% max HP, 40 EN, 8s CD |
 | Surge skill (full meter) | **Kaiju Breaker**: leap-slam, 300% dmg AoE r=5 | **Bullet Garden**: 8s of 2.5× attack speed | **Overload**: storm, 5 strikes × 160% on nearby enemies over 4s |
 
 ### Global rules
@@ -74,22 +74,28 @@ All combat math lives in `src/game/data.ts`; these are the tuned baselines.
   1%/s out of combat. Full meter enables Surge skill (F).
 - **Energy (EN):** 100 max, regen 8/s (12/s out of combat).
 - **Damage variance:** ±15%, seeded RNG. Crit 10% chance × 1.6 (Vector 15%).
-- **Level curve:** XP to level n = 80 × n^1.35; kill grants 45 × victim level XP (+50%
-  if victim is higher level). Per level: +6% HP, +5% damage, full heal.
-- **Shards:** dropped loot; each stack = +4% damage or +5% max HP (type by drop table).
+- **Level curve:** XP to level n = 80 × n^1.35; a kill grants 45 × victim level XP (+50%
+  if victim is higher level), **shared by damage contribution** across everyone who hurt
+  the victim (last-hitter floor: 30%). Per level: +6% HP, +5% damage, full heal.
+- **Shards:** dropped loot; each stack = +4% damage or +5% max HP. Closed economy: the
+  dead drop only shards they carry (black names spill up to 3); AI adepts spawn with one
+  and cap their stacks at 8; unclaimed orbs despawn after 20s.
 - **PK flags:** kill = +30 PK pts (killing a black name = +0 and clears 40 of yours).
   Decay 1 pt / 2s. White < 30 ≤ Red < 100 ≤ Black. Black names take +10% damage from
   everyone (everyone hunts them) and drop 3 loot orbs on death.
-- **Death:** 3s respawn at random spawn pad, lose 1 shard as a loot orb + small XP hit.
+- **Death:** 3s respawn — players get the pad farthest from live enemies, AI never spawns
+  within 12u of the player. Lose carried shard(s) as loot orbs and 25% of progress toward
+  the next level. Spawn protection breaks the moment you attack.
 - **TTK target:** even-level duel resolves in 4–9 seconds of contact. Leap usage should
   be able to roughly double survival time — that's the skill ceiling.
 
 ## Level / Encounter Plan (Ember District arena)
 
-- **Space:** ~96×96u night district block: central plaza (open kill zone), four corner
+- **Space:** 72×72u night district block (tuned down from the original 96×96 sketch for
+  10-fighter density) ringed by the Concord boundary wall: central plaza (open kill zone), four corner
   spawn pads (brief spawn protection), perimeter of neon towers (cover sightlines),
-  scattered holo-signs and market stalls as soft cover / landmarks, two elevated glow
-  strips as high-traffic lanes.
+  scattered holo-signs and market stalls as soft cover / landmarks, and flux-crack glow
+  lines converging on the plaza as high-traffic lanes.
 - **Start:** player picks class on title screen, spawns on a pad with 2s protection.
 - **First decision (≤5s):** two AI fighters brawl visibly near the plaza — join, flank,
   or farm the loner on the east lane.
@@ -106,10 +112,17 @@ All combat math lives in `src/game/data.ts`; these are the tuned baselines.
 - **Tuning knobs:** all in `data.ts` + lil-gui (`?debug`): bot count, damage scalar, TTK
   scalar, leap cooldown, surge gain rates.
 
+### AI fairness rules
+
+AI adepts play by the same combat math as the player, with three exceptions that all
+favor the player: they only open fire from ~12.5u (roughly on-screen range), they respawn
+level-clamped to player level +1, and they cap shard stacks at 8. They only cast Surge
+skills with a live target in payoff range.
+
 ## Verification hooks
 
 Deterministic seeded RNG throughout; test hooks (`__THREE_GAME_TEST_HOOKS__`): `seed`,
-`setState('title'|'active-play'|'death')`, `setPausedForScreenshot`, `setReducedMotion`,
-`hideDebugUi`, plus `botAggression(0|1)` for stable screenshots. Diagnostics published on
+`setState('title'|'active-play'|'complete')`, `setPausedForScreenshot`, `setReducedMotion`,
+`hideDebugUi`, plus `botAggression(0..1)` for stable screenshots. Diagnostics published on
 `__THREE_GAME_DIAGNOSTICS__` every frame (adds `kills`, `deaths`, `level`, `pkPoints`,
 `botCount`).

@@ -229,6 +229,7 @@ export class Game {
         if (fighter.respawnTimer <= 0) this.respawnFighter(fighter);
       }
     }
+    this.separateFighters();
     this.updateOverloads(gameplayDelta);
     this.updateLoot(animDelta, animElapsed, gameplayDelta);
 
@@ -278,6 +279,9 @@ export class Game {
       const spec = BOT_NAMES[i % BOT_NAMES.length];
       const bot = new Fighter(spec.name, spec.classId);
       bot.level = 1 + Math.floor(this.rng() * 3);
+      // Adepts carry their shards into battle — seeds the loot economy.
+      if (this.rng() > 0.5) bot.shardsAtk = 1;
+      else bot.shardsHp = 1;
       const angle = (i / BOT_COUNT) * Math.PI * 2;
       const radius = 9 + this.rng() * 14;
       bot.respawn(
@@ -418,6 +422,7 @@ export class Game {
   private resolveAuto(attacker: Fighter, target: Fighter): void {
     const damage = attacker.autoDamage;
     attacker.markCombat();
+    attacker.protectTimer = 0; // spawn protection is a shield, not a weapon
     const classId = attacker.def.id;
     if (classId === 'ronin') {
       this.vfx.slashArc(attacker.position, attacker.group.rotation.y, attacker.def.accent);
@@ -461,6 +466,10 @@ export class Game {
 
     victim.hp -= amount;
     victim.markCombat();
+    victim.damageContributors.set(
+      source.id,
+      (victim.damageContributors.get(source.id) ?? 0) + amount,
+    );
     source.gainSurge(options.surgeGain ?? COMBAT.surgePerSkillHit);
     victim.gainSurge(COMBAT.surgePerHitTaken);
 
@@ -491,10 +500,20 @@ export class Game {
     this.overlayTimers.delete(victim.id);
     this.pendingSlam.delete(victim.id);
 
-    // Drop the goods: black names spill everything.
-    const drops = victim.pkFlag === 'black' ? 3 : 1;
+    // Closed shard economy: you can only spill what you actually carry
+    // (black names spill up to 3). No shards minted from thin air.
+    const maxDrops = victim.pkFlag === 'black' ? 3 : 1;
+    const owned = victim.shardsAtk + victim.shardsHp;
+    const drops = Math.min(maxDrops, owned);
     for (let i = 0; i < drops; i += 1) {
-      const type: ShardType = this.rng() > 0.5 ? 'atk' : 'hp';
+      let type: ShardType;
+      if (victim.shardsAtk > 0 && (victim.shardsHp === 0 || this.rng() > 0.5)) {
+        type = 'atk';
+        victim.shardsAtk -= 1;
+      } else {
+        type = 'hp';
+        victim.shardsHp -= 1;
+      }
       const offset = this.scratch2
         .set((this.rng() - 0.5) * 2.5, 0, (this.rng() - 0.5) * 2.5)
         .add(victim.position);
@@ -502,10 +521,9 @@ export class Game {
       this.lootOrbs.push(orb);
       this.scene.add(orb.group);
     }
-    if (victim.shardsAtk + victim.shardsHp > 0) {
-      if (victim.shardsAtk >= victim.shardsHp) victim.shardsAtk -= 1;
-      else victim.shardsHp -= 1;
-    }
+
+    // Death stings: lose a chunk of progress toward the next level.
+    victim.xp = Math.floor(victim.xp * (1 - COMBAT.xpDeathPenalty));
 
     // Ledger consequences.
     if (victim.pkFlag === 'black') {
@@ -515,10 +533,24 @@ export class Game {
     }
     killer.kills += 1;
     victim.deaths += 1;
-    this.gainXp(
-      killer,
-      COMBAT.xpKillBase * victim.level * (victim.level > killer.level ? 1.5 : 1),
-    );
+
+    // Assist XP: the kill reward is shared by damage contribution, so the
+    // last hit no longer steals the whole fight (bots were farming players).
+    const killXp = COMBAT.xpKillBase * victim.level * (victim.level > killer.level ? 1.5 : 1);
+    let totalDamage = 0;
+    for (const dealt of victim.damageContributors.values()) totalDamage += dealt;
+    if (totalDamage <= 0) {
+      this.gainXp(killer, killXp);
+    } else {
+      for (const [contributorId, dealt] of victim.damageContributors) {
+        const contributor = this.fighters.find((f) => f.id === contributorId);
+        if (!contributor || !contributor.alive) continue;
+        // Killer floor of 30% keeps last hits meaningful.
+        const share = contributor === killer ? Math.max(dealt / totalDamage, 0.3) : dealt / totalDamage;
+        this.gainXp(contributor, killXp * share);
+      }
+    }
+    victim.damageContributors.clear();
 
     // Anyone hunting the victim loses their mark.
     for (const fighter of this.fighters) {
@@ -530,7 +562,7 @@ export class Game {
     this.vfx.flash(victim.position.clone().setY(1.2), '#ffffff', 2.6);
     this.audio.death();
 
-    const feedText = `${killer.name} ⚔ ${victim.name}`;
+    const feedText = `${killer.name} ✕ ${victim.name}`;
     this.hud.addKillFeed(feedText, killer.isPlayer || victim.isPlayer);
 
     if (victim.isPlayer) {
@@ -562,13 +594,46 @@ export class Game {
   }
 
   private respawnFighter(fighter: Fighter): void {
-    const pad = ARENA.spawnPads[Math.floor(this.rng() * ARENA.spawnPads.length)];
+    const pad = this.pickSpawnPad(fighter);
+    // Rubber-band: AI adepts respawn no more than one level above the player,
+    // so the lobby can't snowball out of reach while you're learning.
+    if (!fighter.isPlayer && this.player) {
+      fighter.level = Math.min(fighter.level, this.player.level + 1);
+    }
     fighter.respawn(this.scratch.set(pad.x, 0, pad.z));
     this.vfx.groundRing(fighter.position, '#35e0ff', 2.6, 0.55);
     if (fighter.isPlayer) {
       this.hud.hideDeath();
       this.cameraRig.snapTo(fighter.position);
     }
+  }
+
+  /** Players get the pad farthest from live enemies; bots avoid the player. */
+  private pickSpawnPad(fighter: Fighter): { x: number; z: number } {
+    const pads: ReadonlyArray<{ x: number; z: number }> = ARENA.spawnPads;
+    if (fighter.isPlayer) {
+      let best = pads[0];
+      let bestDist = -1;
+      for (const pad of pads) {
+        let nearest = Infinity;
+        for (const other of this.fighters) {
+          if (other === fighter || !other.alive) continue;
+          const d = Math.hypot(other.position.x - pad.x, other.position.z - pad.z);
+          nearest = Math.min(nearest, d);
+        }
+        if (nearest > bestDist) {
+          bestDist = nearest;
+          best = pad;
+        }
+      }
+      return best;
+    }
+    const player = this.player;
+    const safe = player?.alive
+      ? pads.filter((pad) => Math.hypot(player.position.x - pad.x, player.position.z - pad.z) > 12)
+      : pads;
+    const pool = safe.length > 0 ? safe : pads;
+    return pool[Math.floor(this.rng() * pool.length)];
   }
 
   // ---------------------------------------------------------------- skills
@@ -589,6 +654,7 @@ export class Game {
     if (!fighter.spendEnergy(skill.energy)) return false;
     fighter.cooldowns[skill.id] = skill.cooldown;
     fighter.markCombat();
+    if (skill.id !== 'mend-protocol') fighter.protectTimer = 0;
 
     switch (skill.id) {
       case 'line-cutter': {
@@ -619,9 +685,11 @@ export class Game {
         break;
       }
       case 'scatter-volley': {
-        if (!target) return false;
+        if (!target) break;
         const facing = fighter.angleTo(target.position);
-        const coneCos = Math.cos((40 * Math.PI) / 180 / 2 + 0.18);
+        const coneCos = Math.cos((40 * Math.PI) / 180 / 2);
+        // Unique targets only: the volley saturates a corridor, it is NOT a
+        // stackable single-target nuke (5x70% on one victim was a bug).
         const candidates = this.fighters
           .filter((other) => {
             if (other === fighter || !other.alive) return false;
@@ -634,20 +702,25 @@ export class Game {
           .slice(0, 5);
         this.audio.shot();
         this.audio.shot();
-        let bolt = 0;
-        for (let i = 0; i < 5; i += 1) {
-          const victim = candidates[i % Math.max(candidates.length, 1)];
-          if (!victim) break;
-          bolt += 1;
+        for (const victim of candidates) {
           this.vfx.tracer(fighter.position, victim.position, def.accent, () => {
             this.applyDamage(fighter, victim, fighter.autoDamage * 0.7, {});
           });
         }
-        if (bolt === 0) return false;
+        // Spare bolts streak past the primary target: pure show, no damage.
+        for (let i = candidates.length; i < 5; i += 1) {
+          const spread = (i - 2) * 0.16;
+          const miss = this.scratch2
+            .set(Math.sin(facing + spread), 0, Math.cos(facing + spread))
+            .multiplyScalar(skill.range)
+            .add(fighter.position)
+            .clone();
+          this.vfx.tracer(fighter.position, miss, def.accent);
+        }
         break;
       }
       case 'pin-shot': {
-        if (!target) return false;
+        if (!target) break; // unreachable: needsTarget validated pre-spend
         this.audio.shot();
         this.vfx.tracer(fighter.position, target.position, '#ffffff', () => {
           this.applyDamage(fighter, target, fighter.autoDamage * 1.3, { heavy: true });
@@ -658,10 +731,10 @@ export class Game {
         break;
       }
       case 'thunderlash': {
-        if (!target) return false;
+        if (!target) break; // unreachable: needsTarget validated pre-spend
         this.audio.zap();
         this.vfx.lightning(fighter.position, target.position, def.accent);
-        this.applyDamage(fighter, target, fighter.autoDamage * 2.2, { heavy: true });
+        this.applyDamage(fighter, target, fighter.autoDamage * 2.4, { heavy: true });
         const chained = this.fighters
           .filter(
             (other) =>
@@ -683,7 +756,7 @@ export class Game {
         break;
       }
       case 'mend-protocol': {
-        fighter.hp = Math.min(fighter.maxHp, fighter.hp + fighter.maxHp * 0.3);
+        fighter.hp = Math.min(fighter.maxHp, fighter.hp + fighter.maxHp * 0.35);
         this.vfx.groundRing(fighter.position, '#58ffc4', 2.6, 0.6);
         this.vfx.flash(fighter.position.clone().setY(1.5), '#58ffc4', 2);
         this.audio.heal();
@@ -693,9 +766,14 @@ export class Game {
         const destination = target && target.alive ? target.position : this.forwardPoint(fighter);
         fighter.surge = 0;
         fighter.leapCooldown = 0;
-        this.pendingSlam.add(fighter.id);
-        fighter.tryLeap(destination, this.fighterEvents);
         this.audio.surge();
+        // tryLeap fails at point-blank (<1u); slam in place instead of
+        // stranding pendingSlam on a later ordinary leap.
+        if (fighter.tryLeap(destination, this.fighterEvents)) {
+          this.pendingSlam.add(fighter.id);
+        } else {
+          this.slamAt(fighter);
+        }
         break;
       }
       case 'bullet-garden': {
@@ -725,6 +803,32 @@ export class Game {
       .multiplyScalar(6)
       .add(fighter.position)
       .clone();
+  }
+
+  /** Grounded fighters shove apart so bodies (and nameplates) never merge. */
+  private separateFighters(): void {
+    const minDist = 1.0;
+    for (let i = 0; i < this.fighters.length; i += 1) {
+      const a = this.fighters[i];
+      if (!a.alive || a.airborne) continue;
+      for (let j = i + 1; j < this.fighters.length; j += 1) {
+        const b = this.fighters[j];
+        if (!b.alive || b.airborne) continue;
+        const dx = b.position.x - a.position.x;
+        const dz = b.position.z - a.position.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= minDist * minDist) continue;
+        const dist = Math.sqrt(distSq);
+        // Perfectly stacked pairs get a deterministic de-stack direction.
+        const nx = dist > 0.001 ? dx / dist : Math.sin(a.id * 2.4);
+        const nz = dist > 0.001 ? dz / dist : Math.cos(a.id * 2.4);
+        const push = (minDist - dist) / 2;
+        a.position.x -= nx * push;
+        a.position.z -= nz * push;
+        b.position.x += nx * push;
+        b.position.z += nz * push;
+      }
+    }
   }
 
   /** Overload storms: timed strikes on nearby enemies. */
@@ -774,17 +878,21 @@ export class Game {
     if (fighter.isPlayer) this.cameraRig.addTrauma(0.15);
 
     if (this.pendingSlam.delete(fighter.id)) {
-      // Kaiju Breaker impact.
-      this.vfx.groundRing(fighter.position, fighter.def.accent, 6, 0.7);
-      this.vfx.sparks(fighter.position, fighter.def.accent, 30, 10);
-      this.audio.impact(true);
-      this.hitstop(90);
-      this.cameraRig.addTrauma(0.6);
-      for (const other of this.fighters) {
-        if (other === fighter || !other.alive) continue;
-        if (fighter.distanceTo(other) <= 5) {
-          this.applyDamage(fighter, other, fighter.autoDamage * 3, { heavy: true });
-        }
+      this.slamAt(fighter);
+    }
+  }
+
+  /** Kaiju Breaker impact: 300% AoE around the fighter's current position. */
+  private slamAt(fighter: Fighter): void {
+    this.vfx.groundRing(fighter.position, fighter.def.accent, 6, 0.7);
+    this.vfx.sparks(fighter.position, fighter.def.accent, 30, 10);
+    this.audio.impact(true);
+    this.hitstop(90);
+    this.cameraRig.addTrauma(0.6);
+    for (const other of this.fighters) {
+      if (other === fighter || !other.alive) continue;
+      if (fighter.distanceTo(other) <= 5) {
+        this.applyDamage(fighter, other, fighter.autoDamage * 3, { heavy: true });
       }
     }
   }
@@ -792,10 +900,9 @@ export class Game {
   // ------------------------------------------------------------------ loot
 
   private updateLoot(animDelta: number, animElapsed: number, gameplayDelta: number): void {
-    void gameplayDelta;
     for (let i = this.lootOrbs.length - 1; i >= 0; i -= 1) {
       const orb = this.lootOrbs[i];
-      orb.update(animDelta, animElapsed);
+      orb.update(animDelta, animElapsed, gameplayDelta);
       if (!orb.active) {
         this.lootOrbs.splice(i, 1);
         this.scene.remove(orb.group);
@@ -803,7 +910,14 @@ export class Game {
         continue;
       }
       for (const fighter of this.fighters) {
-        if (!fighter.alive || fighter.airborne) continue;
+        if (!fighter.alive) continue;
+        // Bots stop hoarding at the cap; snowball fuel stays on the ground.
+        if (
+          !fighter.isPlayer &&
+          fighter.shardsAtk + fighter.shardsHp >= COMBAT.botShardCap
+        ) {
+          continue;
+        }
         this.scratch.copy(orb.group.position).sub(fighter.position).setY(0);
         if (this.scratch.lengthSq() <= COMBAT.lootPickupRadius * COMBAT.lootPickupRadius) {
           orb.collect();
@@ -878,6 +992,9 @@ export class Game {
       },
       hideDebugUi: (hidden: boolean) => {
         this.debugTools.setHidden(hidden);
+      },
+      botAggression: (value: number) => {
+        this.tuning.botAggression = THREE.MathUtils.clamp(value, 0, 1);
       },
     };
   }

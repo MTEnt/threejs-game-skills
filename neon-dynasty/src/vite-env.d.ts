@@ -43,6 +43,8 @@ interface ThreeGameTestHooks {
   setReducedMotion(enabled: boolean): void;
   /** Hide debug UI (lil-gui) before capturing. */
   hideDebugUi(hidden: boolean): void;
+  /** Scale AI aggression 0..1 (0 = passive bots for stable captures). */
+  botAggression(value: number): void;
 }
 
 interface Window {

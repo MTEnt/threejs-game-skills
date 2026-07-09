@@ -220,14 +220,16 @@ export function createCityArena(rng: () => number): CityArena {
 
   // --- Market stalls / cover pillars inside the field (circle colliders).
   const stallSpots = [
-    { x: -14, z: -8 },
-    { x: 15, z: -12 },
-    { x: -17, z: 12 },
-    { x: 12, z: 15 },
-    { x: 0, z: -18 },
-    { x: -6, z: 17 },
-    { x: 19, z: 3 },
-    { x: -21, z: -2 },
+    { x: -17, z: -10 },
+    { x: 18, z: -14 },
+    { x: -20, z: 14 },
+    { x: 14, z: 18 },
+    { x: 0, z: -22 },
+    { x: -7, z: 20 },
+    { x: 23, z: 4 },
+    { x: -25, z: -2 },
+    { x: 9, z: -27 },
+    { x: -12, z: 27 },
   ];
   for (const spot of stallSpots) {
     const stall = new THREE.Group();
@@ -309,6 +311,46 @@ export function createCityArena(rng: () => number): CityArena {
   const coreLight = new THREE.PointLight('#58ffc4', 7, 18, 2);
   coreLight.position.set(0, 3, 0);
   group.add(coreLight);
+
+  // --- Concord boundary wall: the free-fire zone has a hard legal edge.
+  const wallMaterial = new THREE.MeshStandardMaterial({
+    color: '#10131f',
+    roughness: 0.55,
+    metalness: 0.45,
+  });
+  const wallTrimMaterial = new THREE.MeshStandardMaterial({
+    color: '#35e0ff',
+    emissive: new THREE.Color('#35e0ff'),
+    emissiveIntensity: 1.2,
+  });
+  const wallLength = half * 2 + 3;
+  for (let side = 0; side < 4; side += 1) {
+    const horizontal = side < 2;
+    const sign = side % 2 === 0 ? -1 : 1;
+    const wall = new THREE.Mesh(
+      horizontal
+        ? new THREE.BoxGeometry(wallLength, 1.4, 1)
+        : new THREE.BoxGeometry(1, 1.4, wallLength),
+      wallMaterial,
+    );
+    const offsetOut = half + 1.1;
+    wall.position.set(
+      horizontal ? 0 : offsetOut * sign,
+      0.7,
+      horizontal ? offsetOut * sign : 0,
+    );
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    group.add(wall);
+    const trim = new THREE.Mesh(
+      horizontal
+        ? new THREE.BoxGeometry(wallLength, 0.08, 0.5)
+        : new THREE.BoxGeometry(0.5, 0.08, wallLength),
+      wallTrimMaterial,
+    );
+    trim.position.copy(wall.position).setY(1.44);
+    group.add(trim);
+  }
 
   // --- Lantern Bureau witness-drones.
   const lanternSpots = [

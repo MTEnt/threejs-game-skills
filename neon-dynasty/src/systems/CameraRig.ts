@@ -22,7 +22,7 @@ export class CameraRig {
 
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
-    private readonly offset = new THREE.Vector3(0, 15, 10),
+    private readonly offset = new THREE.Vector3(0, 16.5, 11),
   ) {}
 
   addTrauma(amount: number): void {
