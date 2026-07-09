@@ -5,6 +5,7 @@ import { CLASSES, COMBAT, PK_COLORS, xpForLevel } from '../game/data';
 
 export interface HudCallbacks {
   onClassPick(classId: ClassId): void;
+  onContinue(): void;
   onSkill(slot: SkillSlot): void;
   onLeap(): void;
 }
@@ -53,6 +54,7 @@ export class Hud {
       this.listeners.push(() => card.removeEventListener('click', handler));
     }
 
+    this.bindButton('#continue-card', () => callbacks.onContinue());
     this.bindButton('#lore-toggle', () => {
       this.lorePanel.hidden = false;
     });
@@ -63,6 +65,14 @@ export class Hud {
     this.bindButton('#btn-skill1', () => callbacks.onSkill('skill1'));
     this.bindButton('#btn-skill2', () => callbacks.onSkill('skill2'));
     this.bindButton('#btn-surge', () => callbacks.onSkill('surge'));
+  }
+
+  /** Reveal the CONTINUE card when a saved adept exists. */
+  enableContinue(save: { classId: string; level: number; zone: string }): void {
+    const card = this.getElement('#continue-card');
+    card.hidden = false;
+    this.getElement('#continue-detail').textContent =
+      `${save.classId.toUpperCase()} · LV ${save.level} · ${save.zone.replace(/-/g, ' ').toUpperCase()}`;
   }
 
   showTitle(): void {
@@ -173,7 +183,13 @@ export class Hud {
   }
 
   /** Conquer-style district minimap: PK-colored blips over the block. */
-  updateMinimap(fighters: Fighter[], orbs: LootOrb[], player: Fighter, halfSize: number): void {
+  updateMinimap(
+    fighters: Fighter[],
+    orbs: LootOrb[],
+    player: Fighter,
+    halfSize: number,
+    portals: ReadonlyArray<{ x: number; z: number }> = [],
+  ): void {
     const ctx = this.minimap.getContext('2d');
     if (!ctx) return;
     const size = this.minimap.width;
@@ -193,9 +209,19 @@ export class Hud {
       if (!orb.active) continue;
       ctx.fillRect(toMap(orb.group.position.x) - 1, toMap(orb.group.position.z) - 1, 2, 2);
     }
-    // Fighters
+    // Portals
+    ctx.fillStyle = '#58ffc4';
+    for (const portal of portals) {
+      ctx.fillRect(toMap(portal.x) - 3, toMap(portal.z) - 3, 6, 6);
+    }
+    // Fighters: adepts by PK flag, mobs as ember dots
     for (const fighter of fighters) {
       if (!fighter.alive || fighter === player) continue;
+      if (fighter.kind === 'mob') {
+        ctx.fillStyle = 'rgba(255,140,80,0.85)';
+        ctx.fillRect(toMap(fighter.position.x) - 1.5, toMap(fighter.position.z) - 1.5, 3, 3);
+        continue;
+      }
       ctx.fillStyle = fighter.pkFlag === 'black' ? '#c026ff' : PK_COLORS[fighter.pkFlag];
       ctx.beginPath();
       ctx.arc(toMap(fighter.position.x), toMap(fighter.position.z), 2.6, 0, Math.PI * 2);

@@ -118,5 +118,125 @@
     "directions": 8,
     "frustum": 3.7,
     "frustumCenterY": 1.3
+  },
+  "gutter-imp-run": {
+    "classId": "gutter-imp",
+    "state": "run",
+    "frames": 8,
+    "fps": 14,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 2.7,
+    "frustumCenterY": 1.3
+  },
+  "gutter-imp-attack": {
+    "classId": "gutter-imp",
+    "state": "attack",
+    "frames": 8,
+    "fps": 16,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.1,
+    "frustumCenterY": 1.3
+  },
+  "gutter-imp-death": {
+    "classId": "gutter-imp",
+    "state": "death",
+    "frames": 8,
+    "fps": 12,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.7,
+    "frustumCenterY": 1.3
+  },
+  "scrapjack-run": {
+    "classId": "scrapjack",
+    "state": "run",
+    "frames": 8,
+    "fps": 14,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 2.7,
+    "frustumCenterY": 1.3
+  },
+  "scrapjack-attack": {
+    "classId": "scrapjack",
+    "state": "attack",
+    "frames": 8,
+    "fps": 16,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.1,
+    "frustumCenterY": 1.3
+  },
+  "scrapjack-death": {
+    "classId": "scrapjack",
+    "state": "death",
+    "frames": 8,
+    "fps": 12,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.7,
+    "frustumCenterY": 1.3
+  },
+  "aug-bandit-run": {
+    "classId": "aug-bandit",
+    "state": "run",
+    "frames": 8,
+    "fps": 14,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 2.7,
+    "frustumCenterY": 1.3
+  },
+  "aug-bandit-attack": {
+    "classId": "aug-bandit",
+    "state": "attack",
+    "frames": 8,
+    "fps": 16,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.1,
+    "frustumCenterY": 1.3
+  },
+  "aug-bandit-death": {
+    "classId": "aug-bandit",
+    "state": "death",
+    "frames": 8,
+    "fps": 12,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.7,
+    "frustumCenterY": 1.3
+  },
+  "shard-wraith-run": {
+    "classId": "shard-wraith",
+    "state": "run",
+    "frames": 8,
+    "fps": 14,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 2.7,
+    "frustumCenterY": 1.3
+  },
+  "shard-wraith-attack": {
+    "classId": "shard-wraith",
+    "state": "attack",
+    "frames": 8,
+    "fps": 16,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.1,
+    "frustumCenterY": 1.3
+  },
+  "shard-wraith-death": {
+    "classId": "shard-wraith",
+    "state": "death",
+    "frames": 8,
+    "fps": 12,
+    "cell": 224,
+    "directions": 8,
+    "frustum": 3.7,
+    "frustumCenterY": 1.3
   }
 }

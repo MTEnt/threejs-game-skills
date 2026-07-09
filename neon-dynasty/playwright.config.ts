@@ -6,6 +6,9 @@ import { defineConfig, devices } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
+// ND_PORT points the suite at an already-running server (parallel sessions).
+const port = process.env.ND_PORT ?? '5188';
+const reuse = Boolean(process.env.ND_PORT);
 const launchOptions = existsSync(PREINSTALLED_CHROMIUM)
   ? { executablePath: PREINSTALLED_CHROMIUM }
   : {};
@@ -21,14 +24,14 @@ export default defineConfig({
     timeout: 5_000,
   },
   use: {
-    baseURL: 'http://127.0.0.1:5188',
+    baseURL: `http://127.0.0.1:${port}`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
   webServer: {
     command: 'npm run dev',
-    url: 'http://127.0.0.1:5188',
-    reuseExistingServer: false,
+    url: `http://127.0.0.1:${port}`,
+    reuseExistingServer: reuse,
     timeout: 20_000,
   },
   projects: [

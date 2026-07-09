@@ -37,7 +37,7 @@ const STATES: StateSpec[] = [
   { state: 'death', file: (c) => `models/${c}-death.glb`, frames: 8, fps: 12, frustum: 3.7, sample: [0.04, 0.82] },
 ];
 
-const CLASS_IDS = ['ronin', 'vector', 'seraph'];
+const CLASS_IDS = ['ronin', 'vector', 'seraph', 'gutter-imp', 'scrapjack', 'aug-bandit', 'shard-wraith'];
 
 const loader = new GLTFLoader();
 

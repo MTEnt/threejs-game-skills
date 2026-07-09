@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import type { Fighter } from '../entities/Fighter';
 import type { LootOrb } from '../entities/LootOrb';
 import type { SkillSlot } from '../game/data';
-import { ARENA, COMBAT } from '../game/data';
+import { COMBAT } from '../game/data';
+import { WORLD } from '../game/world';
 
 /** Surface the bot controller needs from the game orchestrator. */
 export interface BotGameApi {
@@ -114,7 +115,7 @@ export class BotController {
       return;
     }
     if (!self.destination) {
-      const toward = api.rng() < 0.55 ? ARENA.plazaRadius : ARENA.halfSize - 6;
+      const toward = api.rng() < 0.55 ? 10 : WORLD.halfSize - 6;
       const angle = api.rng() * Math.PI * 2;
       this.scratch.set(Math.cos(angle) * toward * api.rng(), 0, Math.sin(angle) * toward * api.rng());
       self.moveTo(this.scratch);
@@ -130,6 +131,7 @@ export class BotController {
       const dist = self.distanceTo(other);
       if (dist > AGGRO_RADIUS * api.aggression) continue;
       let score = -dist;
+      if (other.kind === 'adept') score += 6; // PK is the day job; mobs are chores
       if (other.pkFlag === 'black') score += 14; // bounty hunting
       if (other.pkFlag === 'red') score += 5;
       if (other.hp / other.maxHp < 0.4) score += 2; // finish the wounded (kept mild: assist XP handles the rest)
@@ -173,7 +175,7 @@ export class BotController {
   }
 
   private clampToArena(point: THREE.Vector3): void {
-    const margin = ARENA.halfSize - 1.5;
+    const margin = WORLD.halfSize - 1.5;
     point.x = THREE.MathUtils.clamp(point.x, -margin, margin);
     point.z = THREE.MathUtils.clamp(point.z, -margin, margin);
   }

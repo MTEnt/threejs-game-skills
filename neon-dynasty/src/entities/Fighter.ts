@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import type { ClassDef, ClassId, PkFlag } from '../game/data';
-import { ARENA, CLASSES, COMBAT, pkFlagFor } from '../game/data';
+import type { ClassId, PkFlag } from '../game/data';
+import { CLASSES, COMBAT, pkFlagFor } from '../game/data';
+import type { CombatDef } from '../game/world';
+import { WORLD } from '../game/world';
 import { createCharacterRig, type CharacterRig } from './CharacterMesh';
 import type { SpriteRig } from './SpriteCharacters';
 
@@ -19,9 +21,16 @@ export interface FighterEvents {
 
 let nextFighterId = 1;
 
+export type FighterKind = 'adept' | 'mob';
+
+export interface MobMeta {
+  xpValue: number;
+  shardChance: number;
+}
+
 export class Fighter {
   readonly id = nextFighterId++;
-  readonly def: ClassDef;
+  readonly def: CombatDef;
   readonly rig: CharacterRig;
   readonly group: THREE.Group;
   readonly hitProxy: THREE.Mesh;
@@ -30,6 +39,11 @@ export class Fighter {
 
   alive = true;
   isPlayer = false;
+  readonly kind: FighterKind;
+  /** Present only on mobs: grind rewards. */
+  mobMeta: MobMeta | null = null;
+  /** Spawner callback fired on death (mobs). */
+  onMobDeath: (() => void) | null = null;
   private movedThisFrame = false;
 
   // Progression
@@ -83,11 +97,16 @@ export class Fighter {
 
   constructor(
     readonly name: string,
-    classId: ClassId,
+    def: CombatDef,
+    kind: FighterKind = 'adept',
   ) {
-    this.def = CLASSES[classId];
+    this.def = def;
+    this.kind = kind;
     this.hp = this.maxHp;
-    this.rig = createCharacterRig(classId);
+    // Procedural placeholder body: mobs borrow the nearest class silhouette
+    // until their sprite sheet attaches.
+    const rigClass: ClassId = def.id in CLASSES ? (def.id as ClassId) : 'ronin';
+    this.rig = createCharacterRig(rigClass);
     this.group = this.rig.root;
 
     this.hitProxy = new THREE.Mesh(
@@ -177,7 +196,7 @@ export class Fighter {
     if (dist < 1) return false;
     this.scratch.normalize().multiplyScalar(dist);
     this.leapTo.copy(this.leapFrom).add(this.scratch);
-    const margin = ARENA.halfSize - 1;
+    const margin = WORLD.halfSize - 1;
     this.leapTo.x = THREE.MathUtils.clamp(this.leapTo.x, -margin, margin);
     this.leapTo.z = THREE.MathUtils.clamp(this.leapTo.z, -margin, margin);
     this.airborne = true;
@@ -325,7 +344,7 @@ export class Fighter {
     this.movedThisFrame = true;
     this.runPhase += delta * this.moveSpeed * 1.6;
 
-    const margin = ARENA.halfSize - 0.8;
+    const margin = WORLD.halfSize - 0.8;
     this.position.x = THREE.MathUtils.clamp(this.position.x, -margin, margin);
     this.position.z = THREE.MathUtils.clamp(this.position.z, -margin, margin);
 

@@ -17,6 +17,7 @@ interface ThreeGameDiagnostics {
   pkPoints: number;
   botCount: number;
   mode: string;
+  zone: string;
   renderer: {
     calls: number;
     triangles: number;

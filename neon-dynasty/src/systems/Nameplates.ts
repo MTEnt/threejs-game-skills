@@ -56,6 +56,11 @@ export class NameplateSystem {
     }
   }
 
+  /** Hide every plate (zone swap); the next update() re-shows active ones. */
+  hideEverything(): void {
+    for (const plate of this.plates.values()) plate.sprite.visible = false;
+  }
+
   remove(fighter: Fighter): void {
     const plate = this.plates.get(fighter.id);
     if (!plate) return;

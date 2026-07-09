@@ -17,20 +17,59 @@ import { DebugTools, type DebugTuning } from '../systems/DebugTools';
 import { Hud } from '../systems/Hud';
 import { NameplateSystem } from '../systems/Nameplates';
 import { VfxSystem } from '../systems/VFX';
-import { createCityArena, type CityArena } from '../world/CityArena';
+import { buildZone, type BuiltZone } from '../world/ZoneBuilder';
+import { MobController } from '../systems/MobAI';
 import { createSeededRandom } from '../utils/random';
 import { TweenManager, easeOutBack } from '../utils/tween';
 import {
-  ARENA,
-  BOT_COUNT,
   BOT_NAMES,
+  CLASSES,
   COMBAT,
   type ClassId,
   type SkillSlot,
   xpForLevel,
 } from './data';
+import {
+  MOBS,
+  STARTING_ZONE,
+  WORLD,
+  ZONES,
+  clearSave,
+  loadSave,
+  writeSave,
+  type CombatDef,
+  type MobDef,
+  type MobSpawnDef,
+  type SaveData,
+  type ZoneDef,
+  type ZoneId,
+} from './world';
 
 type GameMode = 'title' | 'playing';
+
+const NO_SKILL = {
+  id: 'none',
+  name: '—',
+  energy: 0,
+  cooldown: 9999,
+  range: 0,
+  description: '',
+};
+
+interface SpawnerState {
+  def: MobSpawnDef;
+  pending: Array<{ timer: number; fighter: Fighter }>;
+}
+
+interface ZoneRuntime {
+  def: ZoneDef;
+  env: BuiltZone;
+  /** Zone-resident AI fighters (adepts + mobs); the player is tracked apart. */
+  residents: Fighter[];
+  bots: BotController[];
+  mobs: MobController[];
+  spawners: SpawnerState[];
+}
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -62,7 +101,12 @@ export class Game {
   private rng = createSeededRandom(7);
   private readonly rngRef = () => this.rng();
 
-  private readonly arena: CityArena;
+  private readonly zones = new Map<ZoneId, ZoneRuntime>();
+  private activeZoneId: ZoneId = 'ember-district';
+  private zoneCooldown = 0;
+  private hemisphere!: THREE.HemisphereLight;
+  private saveDirty = false;
+  private saveFlush = 0;
   private readonly spriteLibrary = new SpriteCharacterLibrary();
   private readonly spriteLayer = new THREE.Group();
   private readonly vfx = new VfxSystem(this.rngRef);
@@ -71,7 +115,6 @@ export class Game {
   private readonly debugTools: DebugTools;
 
   private readonly fighters: Fighter[] = [];
-  private readonly bots: BotController[] = [];
   private readonly lootOrbs: LootOrb[] = [];
   private player: Fighter | null = null;
   private mode: GameMode = 'title';
@@ -116,12 +159,18 @@ export class Game {
 
     this.input = new InputController(canvas);
     this.hud = new Hud({
-      onClassPick: (classId) => this.startRun(classId),
+      onClassPick: (classId) => this.startRun(classId, null),
+      onContinue: () => {
+        const save = loadSave();
+        if (save) this.startRun(save.classId as ClassId, save);
+      },
       onSkill: (slot) => {
         if (this.player?.alive) this.useSkill(this.player, slot);
       },
       onLeap: () => this.playerLeapFallback(),
     });
+    const existingSave = loadSave();
+    if (existingSave) this.hud.enableContinue(existingSave);
 
     this.debugTools = new DebugTools(this.tuning, () => {
       this.renderer.toneMappingExposure = this.tuning.exposure;
@@ -135,8 +184,8 @@ export class Game {
     this.scene.fog = new THREE.Fog('#140b26', 42, 130);
     // The floor material carries its own darkening tint, so scene light can
     // run hot enough to actually light the characters.
-    const hemisphere = new THREE.HemisphereLight('#7d8cff', '#241535', 1.45);
-    this.scene.add(hemisphere);
+    this.hemisphere = new THREE.HemisphereLight('#7d8cff', '#241535', 1.45);
+    this.scene.add(this.hemisphere);
     const moon = new THREE.DirectionalLight('#a8c4ff', 1.6);
     moon.position.set(-18, 30, 14);
     moon.castShadow = true;
@@ -149,8 +198,6 @@ export class Game {
     moon.shadow.camera.bottom = -36;
     this.scene.add(moon);
 
-    this.arena = createCityArena(this.rngRef);
-    this.scene.add(this.arena.group);
     this.scene.add(this.vfx.group);
     this.scene.add(this.nameplates.group);
 
@@ -169,7 +216,8 @@ export class Game {
     this.scene.add(this.targetRing);
 
     this.scene.add(this.spriteLayer);
-    this.spawnBots();
+    // Title attract mode plays out in the free-fire district.
+    this.switchZone('ember-district', null);
 
     // Baked 2.5D sprite bodies stream in and upgrade fighters in place —
     // cheap enough to run everywhere, including ?lowfx CI.
@@ -192,11 +240,14 @@ export class Game {
     this.hud.dispose();
     this.audio.dispose();
     this.debugTools.dispose();
-    for (const fighter of this.fighters) fighter.dispose();
+    for (const runtime of this.zones.values()) {
+      for (const fighter of runtime.residents) fighter.dispose();
+      runtime.env.dispose();
+    }
+    this.player?.dispose();
     for (const orb of this.lootOrbs) orb.dispose();
     this.vfx.dispose();
     this.nameplates.dispose();
-    this.arena.dispose();
     this.post.dispose();
     this.renderer.dispose();
     window.__THREE_GAME_DIAGNOSTICS__ = undefined;
@@ -228,11 +279,14 @@ export class Game {
     }
 
     // Simulation
+    const runtime = this.zone;
     const botApi = this.botApi;
-    for (const bot of this.bots) bot.update(gameplayDelta, botApi);
+    for (const bot of runtime.bots) bot.update(gameplayDelta, botApi);
+    for (const mob of runtime.mobs) mob.update(gameplayDelta, { fighters: this.fighters, rng: this.rngRef });
+    this.tickSpawners(runtime, gameplayDelta);
     for (const fighter of this.fighters) {
       if (fighter.alive) {
-        fighter.update(gameplayDelta, this.fighterEvents, this.arena.obstacles);
+        fighter.update(gameplayDelta, this.fighterEvents, runtime.env.obstacles);
         fighter.pkPoints = Math.max(0, fighter.pkPoints - COMBAT.pkDecayPerSec * gameplayDelta);
       } else if (fighter.respawnTimer > 0) {
         fighter.respawnTimer -= gameplayDelta;
@@ -247,10 +301,23 @@ export class Game {
     this.updateLoot(animDelta, animElapsed, gameplayDelta);
 
     // Ambient dressing
-    this.arena.lanterns.forEach((lantern, index) => {
+    runtime.env.lanterns.forEach((lantern, index) => {
       lantern.position.y = 4.4 + Math.sin(animElapsed * 0.8 + index * 1.7) * 0.35;
       lantern.rotation.y += animDelta * 0.4;
     });
+    for (const ring of runtime.env.portalRings) ring.rotation.z += animDelta * 1.2;
+
+    // Portal travel.
+    this.zoneCooldown = Math.max(0, this.zoneCooldown - gameplayDelta);
+    if (this.mode === 'playing' && this.player?.alive && !this.player.airborne && this.zoneCooldown <= 0) {
+      for (const portal of runtime.def.portals) {
+        const dist = Math.hypot(this.player.position.x - portal.x, this.player.position.z - portal.z);
+        if (dist < 3.2) {
+          this.travel(portal.toZone, portal.toX, portal.toZ);
+          break;
+        }
+      }
+    }
 
     // Camera
     if (this.mode === 'playing' && this.player) {
@@ -295,7 +362,7 @@ export class Game {
       this.hud.updatePlayer(this.player);
       this.hud.updateTarget(target);
       this.hud.updateLedger(this.player);
-      this.hud.updateMinimap(this.fighters, this.lootOrbs, this.player, ARENA.halfSize);
+      this.hud.updateMinimap(this.fighters, this.lootOrbs, this.player, WORLD.halfSize, this.zoneDef.portals);
 
       // TAB scoreboard (held), refreshed at 4Hz while open.
       const scoreboardOpen = this.input.isScoreboardHeld();
@@ -308,6 +375,7 @@ export class Game {
 
       // Bureau bounty postings: any name burning to black is district news.
       for (const fighter of this.fighters) {
+        if (fighter.kind !== 'adept') continue;
         const flag = fighter.pkFlag;
         const previous = this.lastFlags.get(fighter.id);
         if (flag !== previous) {
@@ -317,6 +385,14 @@ export class Game {
             this.audio.surge();
           }
         }
+      }
+
+      // The grind persists: flush the save every couple of seconds.
+      this.saveFlush -= delta;
+      if (this.saveDirty && this.saveFlush <= 0) {
+        this.saveFlush = 2.5;
+        this.saveDirty = false;
+        this.writePlayerSave();
       }
     }
 
@@ -329,25 +405,193 @@ export class Game {
 
   // ------------------------------------------------------------- run setup
 
-  private spawnBots(): void {
-    for (let i = 0; i < BOT_COUNT; i += 1) {
+  private get zone(): ZoneRuntime {
+    const runtime = this.zones.get(this.activeZoneId);
+    if (!runtime) throw new Error(`zone not built: ${this.activeZoneId}`);
+    return runtime;
+  }
+
+  private get zoneDef(): ZoneDef {
+    return this.zone.def;
+  }
+
+  private ensureZone(id: ZoneId): ZoneRuntime {
+    const existing = this.zones.get(id);
+    if (existing) return existing;
+    const def = ZONES[id];
+    const env = buildZone(def, this.rngRef);
+    const runtime: ZoneRuntime = { def, env, residents: [], bots: [], mobs: [], spawners: [] };
+    this.zones.set(id, runtime);
+
+    // Roaming adept AI (the PK ecology).
+    for (let i = 0; i < def.adepts; i += 1) {
       const spec = BOT_NAMES[i % BOT_NAMES.length];
-      const bot = new Fighter(spec.name, spec.classId);
+      const bot = new Fighter(spec.name, CLASSES[spec.classId]);
       bot.level = 1 + Math.floor(this.rng() * 3);
-      // Adepts carry their shards into battle — seeds the loot economy.
       if (this.rng() > 0.5) bot.shardsAtk = 1;
       else bot.shardsHp = 1;
-      const angle = (i / BOT_COUNT) * Math.PI * 2;
-      const radius = 9 + this.rng() * 14;
-      bot.respawn(
-        this.scratch.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius),
-      );
+      const angle = (i / Math.max(def.adepts, 1)) * Math.PI * 2;
+      const radius = def.halfSize * (0.2 + this.rng() * 0.4);
+      bot.respawn(this.scratch.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius));
       bot.protectTimer = 0;
       this.scene.add(bot.group);
-      this.fighters.push(bot);
       this.nameplates.register(bot);
-      this.bots.push(new BotController(bot, i));
+      runtime.residents.push(bot);
+      runtime.bots.push(new BotController(bot, i));
     }
+
+    // Field monsters, Conquer-style clusters.
+    for (const spawnDef of def.mobSpawns) {
+      const spawner: SpawnerState = { def: spawnDef, pending: [] };
+      runtime.spawners.push(spawner);
+      for (let i = 0; i < spawnDef.count; i += 1) {
+        this.createMob(MOBS[spawnDef.type], spawnDef, runtime, spawner, i);
+      }
+    }
+    return runtime;
+  }
+
+  private createMob(
+    mobDef: MobDef,
+    spawnDef: MobSpawnDef,
+    runtime: ZoneRuntime,
+    spawner: SpawnerState,
+    seed: number,
+  ): void {
+    const combat: CombatDef = {
+      id: mobDef.spriteKey,
+      name: mobDef.name,
+      baseHp: mobDef.hp / (1 + COMBAT.hpPerLevel * (mobDef.level - 1)),
+      baseDamage: mobDef.damage / (1 + COMBAT.dmgPerLevel * (mobDef.level - 1)),
+      attackInterval: mobDef.attackInterval,
+      attackRange: mobDef.attackRange,
+      moveSpeed: mobDef.moveSpeed,
+      critChance: 0.05,
+      accent: mobDef.accent,
+      accentSecondary: mobDef.accent,
+      skill1: NO_SKILL,
+      skill2: NO_SKILL,
+      surge: NO_SKILL,
+    };
+    const mob = new Fighter(mobDef.name, combat, 'mob');
+    mob.level = mobDef.level;
+    mob.hp = mob.maxHp;
+    mob.mobMeta = { xpValue: mobDef.xpValue, shardChance: mobDef.shardChance };
+    const angle = this.rng() * Math.PI * 2;
+    const radius = this.rng() * spawnDef.radius;
+    mob.respawn(
+      this.scratch.set(spawnDef.cx + Math.cos(angle) * radius, 0, spawnDef.cz + Math.sin(angle) * radius),
+    );
+    mob.protectTimer = 0;
+    mob.onMobDeath = () => {
+      spawner.pending.push({ timer: spawnDef.respawnSeconds, fighter: mob });
+    };
+    this.scene.add(mob.group);
+    this.nameplates.register(mob);
+    runtime.residents.push(mob);
+    runtime.mobs.push(
+      new MobController(mob, mobDef, { x: spawnDef.cx, z: spawnDef.cz, radius: spawnDef.radius }, seed),
+    );
+  }
+
+  private tickSpawners(runtime: ZoneRuntime, delta: number): void {
+    for (const spawner of runtime.spawners) {
+      for (let i = spawner.pending.length - 1; i >= 0; i -= 1) {
+        const entry = spawner.pending[i];
+        entry.timer -= delta;
+        if (entry.timer > 0) continue;
+        spawner.pending.splice(i, 1);
+        const angle = this.rng() * Math.PI * 2;
+        const radius = this.rng() * spawner.def.radius;
+        entry.fighter.respawn(
+          this.scratch.set(
+            spawner.def.cx + Math.cos(angle) * radius,
+            0,
+            spawner.def.cz + Math.sin(angle) * radius,
+          ),
+        );
+        entry.fighter.protectTimer = 0;
+        entry.fighter.spriteRig?.revive();
+      }
+    }
+  }
+
+  /** Swap the live zone: environment, atmosphere, population, world bounds. */
+  private switchZone(id: ZoneId, playerAt: { x: number; z: number } | null): void {
+    const previous = this.zones.get(this.activeZoneId);
+    if (previous && this.zones.size > 0 && previous.def.id !== id) {
+      this.scene.remove(previous.env.group);
+      for (const fighter of previous.residents) {
+        fighter.group.visible = false;
+        if (fighter.spriteRig) fighter.spriteRig.root.visible = false;
+      }
+    }
+    // Loot never travels between zones.
+    for (const orb of this.lootOrbs) {
+      this.scene.remove(orb.group);
+      orb.dispose();
+    }
+    this.lootOrbs.length = 0;
+
+    const runtime = this.ensureZone(id);
+    this.activeZoneId = id;
+    WORLD.halfSize = runtime.def.halfSize;
+    if (!runtime.env.group.parent) this.scene.add(runtime.env.group);
+    for (const fighter of runtime.residents) {
+      fighter.group.visible = fighter.alive;
+      if (fighter.spriteRig) fighter.spriteRig.root.visible = fighter.alive;
+    }
+    this.nameplates.hideEverything();
+
+    // Zone atmosphere.
+    (this.scene.fog as THREE.Fog).color.set(runtime.def.fog);
+    this.hemisphere.color.set(runtime.def.hemisphere[0]);
+    this.hemisphere.groundColor.set(runtime.def.hemisphere[1]);
+    this.hemisphere.intensity = runtime.def.hemisphere[2];
+
+    // Rebuild the active fighter list.
+    this.fighters.length = 0;
+    this.fighters.push(...runtime.residents);
+    if (this.player) {
+      this.fighters.push(this.player);
+      if (playerAt) {
+        this.player.position.set(playerAt.x, 0, playerAt.z);
+        this.player.destination = null;
+        this.player.setTarget(null, false);
+        this.cameraRig.snapTo(this.player.position);
+      }
+    }
+    this.zoneCooldown = 1.4;
+    this.upgradeFighterVisuals();
+  }
+
+  private travel(toZone: ZoneId, toX: number, toZ: number): void {
+    this.audio.leap();
+    this.vfx.groundRing(this.player!.position, '#58ffc4', 3, 0.6);
+    this.switchZone(toZone, { x: toX, z: toZ });
+    const def = ZONES[toZone];
+    this.hud.showBounty(`✦ ${def.name.toUpperCase()} · ${def.subtitle} ✦`);
+    this.markSaveDirty();
+  }
+
+  private markSaveDirty(): void {
+    this.saveDirty = true;
+  }
+
+  private writePlayerSave(): void {
+    const player = this.player;
+    if (!player) return;
+    const data: SaveData = {
+      classId: player.def.id,
+      level: player.level,
+      xp: player.xp,
+      shardsAtk: player.shardsAtk,
+      shardsHp: player.shardsHp,
+      zone: this.activeZoneId,
+      kills: player.kills,
+      deaths: player.deaths,
+    };
+    writeSave(data);
   }
 
   /** Attach baked sprite bodies to any fighter still on primitives. */
@@ -355,15 +599,22 @@ export class Game {
     if (!this.spriteLibrary.ready) return;
     for (const fighter of this.fighters) {
       if (fighter.spriteRig) continue;
-      const rig = this.spriteLibrary.createRig(fighter.def.id);
+      const mobDef =
+        fighter.kind === 'mob'
+          ? Object.values(MOBS).find((m) => m.spriteKey === fighter.def.id)
+          : undefined;
+      const rig = mobDef
+        ? this.spriteLibrary.createRig(mobDef.spriteKey, mobDef.spriteScale)
+        : this.spriteLibrary.createRig(fighter.def.id);
       if (rig) {
         fighter.attachSpriteRig(rig);
         this.spriteLayer.add(rig.root);
+        rig.root.visible = fighter.alive;
       }
     }
   }
 
-  private startRun(classId: ClassId): void {
+  private startRun(classId: ClassId, save: SaveData | null): void {
     void this.audio.unlock();
     this.audio.uiClick();
     if (this.player) {
@@ -374,26 +625,37 @@ export class Game {
       const index = this.fighters.indexOf(this.player);
       if (index >= 0) this.fighters.splice(index, 1);
       this.player.dispose();
+      this.player = null;
     }
-    const player = new Fighter('YOU', classId);
+    const player = new Fighter('YOU', CLASSES[classId]);
     player.isPlayer = true;
-    const playerRig = this.spriteLibrary.createRig(classId);
-    if (playerRig) {
-      player.attachSpriteRig(playerRig);
-      this.spriteLayer.add(playerRig.root);
+    if (save) {
+      player.level = Math.max(1, save.level);
+      player.xp = Math.max(0, save.xp);
+      player.shardsAtk = Math.max(0, save.shardsAtk);
+      player.shardsHp = Math.max(0, save.shardsHp);
+      player.kills = Math.max(0, save.kills ?? 0);
+      player.deaths = Math.max(0, save.deaths ?? 0);
+      player.hp = player.maxHp;
+    } else {
+      clearSave();
     }
-    const pad = ARENA.spawnPads[Math.floor(this.rng() * ARENA.spawnPads.length)];
-    player.respawn(this.scratch.set(pad.x, 0, pad.z));
     this.scene.add(player.group);
-    this.fighters.push(player);
     this.nameplates.register(player);
     this.player = player;
+
+    const zoneId: ZoneId = save?.zone ?? STARTING_ZONE;
+    const spawn = ZONES[zoneId].playerSpawn;
+    player.respawn(this.scratch.set(spawn.x, 0, spawn.z));
+    this.switchZone(zoneId, spawn);
+
     this.mode = 'playing';
     this.hud.startPlay(classId);
     this.hud.hideDeath();
-    this.cameraRig.snapTo(player.position);
+    this.hud.showBounty(`✦ ${ZONES[zoneId].name.toUpperCase()} · ${ZONES[zoneId].subtitle} ✦`);
     this.vfx.groundRing(player.position, '#35e0ff', 3, 0.6);
     this.audio.levelUp();
+    this.markSaveDirty();
   }
 
   // ----------------------------------------------------------------- input
@@ -475,7 +737,7 @@ export class Game {
     this.raycaster.setFromCamera(ndc, this.camera);
     const point = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, point)) return null;
-    const margin = ARENA.halfSize - 0.8;
+    const margin = WORLD.halfSize - 0.8;
     point.x = THREE.MathUtils.clamp(point.x, -margin, margin);
     point.z = THREE.MathUtils.clamp(point.z, -margin, margin);
     point.y = 0;
@@ -497,6 +759,19 @@ export class Game {
     const damage = attacker.autoDamage;
     attacker.markCombat();
     attacker.protectTimer = 0; // spawn protection is a shield, not a weapon
+    if (attacker.kind === 'mob') {
+      if (attacker.def.attackRange > 4) {
+        this.audio.zap();
+        this.vfx.tracer(attacker.position, target.position, attacker.def.accent, () => {
+          this.applyDamage(attacker, target, damage, { surgeGain: 0 });
+        });
+      } else {
+        this.vfx.slashArc(attacker.position, attacker.group.rotation.y, attacker.def.accent, 1.6);
+        this.audio.swing();
+        this.applyDamage(attacker, target, damage, { surgeGain: 0 });
+      }
+      return;
+    }
     const classId = attacker.def.id;
     if (classId === 'ronin') {
       this.vfx.slashArc(attacker.position, attacker.group.rotation.y, attacker.def.accent);
@@ -521,6 +796,8 @@ export class Game {
     options: { surgeGain?: number; heavy?: boolean } = {},
   ): void {
     if (!victim.alive || !source.alive) return;
+    // The Concord keeps the peace: no damage of any kind in safe zones.
+    if (this.zoneDef.safe) return;
     // Leap i-frames: the Conquer dodge. Protected spawns are untouchable too.
     if (victim.airborne || victim.protectTimer > 0) {
       this.vfx.flash(victim.position.clone().setY(1.6), '#9df2ff', 0.8);
@@ -546,6 +823,10 @@ export class Game {
     );
     source.gainSurge(options.surgeGain ?? COMBAT.surgePerSkillHit);
     victim.gainSurge(COMBAT.surgePerHitTaken);
+    // Every temper retaliates when struck.
+    if (victim.kind === 'mob' && (!victim.target || !victim.target.alive)) {
+      victim.setTarget(source, true);
+    }
 
     const heavy = options.heavy || crit;
     this.vfx.sparks(victim.position, source.def.accent, heavy ? 18 : 10, heavy ? 8 : 5.5);
@@ -571,47 +852,67 @@ export class Game {
     victim.hp = 0;
     victim.group.visible = false;
     victim.spriteRig?.playDeath();
-    victim.respawnTimer = COMBAT.respawnSeconds;
     this.overlayTimers.delete(victim.id);
     this.pendingSlam.delete(victim.id);
 
-    // Closed shard economy: you can only spill what you actually carry
-    // (black names spill up to 3). No shards minted from thin air.
-    const maxDrops = victim.pkFlag === 'black' ? 3 : 1;
-    const owned = victim.shardsAtk + victim.shardsHp;
-    const drops = Math.min(maxDrops, owned);
-    for (let i = 0; i < drops; i += 1) {
-      let type: ShardType;
-      if (victim.shardsAtk > 0 && (victim.shardsHp === 0 || this.rng() > 0.5)) {
-        type = 'atk';
-        victim.shardsAtk -= 1;
-      } else {
-        type = 'hp';
-        victim.shardsHp -= 1;
+    const victimIsMob = victim.kind === 'mob';
+    if (victimIsMob) {
+      // Field kill: spawner handles the comeback, loot rolls the drop table.
+      victim.onMobDeath?.();
+      if (victim.mobMeta && this.rng() < victim.mobMeta.shardChance) {
+        const type: ShardType = this.rng() > 0.5 ? 'atk' : 'hp';
+        const offset = this.scratch2
+          .set((this.rng() - 0.5) * 2, 0, (this.rng() - 0.5) * 2)
+          .add(victim.position);
+        const orb = new LootOrb(type, offset, this.rng() * Math.PI * 2);
+        this.lootOrbs.push(orb);
+        this.scene.add(orb.group);
       }
-      const offset = this.scratch2
-        .set((this.rng() - 0.5) * 2.5, 0, (this.rng() - 0.5) * 2.5)
-        .add(victim.position);
-      const orb = new LootOrb(type, offset, this.rng() * Math.PI * 2);
-      this.lootOrbs.push(orb);
-      this.scene.add(orb.group);
-    }
-
-    // Death stings: lose a chunk of progress toward the next level.
-    victim.xp = Math.floor(victim.xp * (1 - COMBAT.xpDeathPenalty));
-
-    // Ledger consequences.
-    if (victim.pkFlag === 'black') {
-      killer.pkPoints = Math.max(0, killer.pkPoints - COMBAT.blackNameClear);
     } else {
-      killer.pkPoints += COMBAT.pkPerKill;
+      victim.respawnTimer = COMBAT.respawnSeconds;
+      // Closed shard economy: you can only spill what you actually carry
+      // (black names spill up to 3). No shards minted from thin air.
+      const maxDrops = victim.pkFlag === 'black' ? 3 : 1;
+      const owned = victim.shardsAtk + victim.shardsHp;
+      const drops = Math.min(maxDrops, owned);
+      for (let i = 0; i < drops; i += 1) {
+        let type: ShardType;
+        if (victim.shardsAtk > 0 && (victim.shardsHp === 0 || this.rng() > 0.5)) {
+          type = 'atk';
+          victim.shardsAtk -= 1;
+        } else {
+          type = 'hp';
+          victim.shardsHp -= 1;
+        }
+        const offset = this.scratch2
+          .set((this.rng() - 0.5) * 2.5, 0, (this.rng() - 0.5) * 2.5)
+          .add(victim.position);
+        const orb = new LootOrb(type, offset, this.rng() * Math.PI * 2);
+        this.lootOrbs.push(orb);
+        this.scene.add(orb.group);
+      }
+
+      // Death stings: lose a chunk of progress toward the next level.
+      victim.xp = Math.floor(victim.xp * (1 - COMBAT.xpDeathPenalty));
+      if (victim.isPlayer) this.markSaveDirty();
+
+      // Ledger consequences — adept blood only; mobs are not on the ledger.
+      if (killer.kind === 'adept') {
+        if (victim.pkFlag === 'black') {
+          killer.pkPoints = Math.max(0, killer.pkPoints - COMBAT.blackNameClear);
+        } else {
+          killer.pkPoints += COMBAT.pkPerKill;
+        }
+      }
     }
     killer.kills += 1;
     victim.deaths += 1;
 
     // Assist XP: the kill reward is shared by damage contribution, so the
     // last hit no longer steals the whole fight (bots were farming players).
-    const killXp = COMBAT.xpKillBase * victim.level * (victim.level > killer.level ? 1.5 : 1);
+    const killXp = victimIsMob
+      ? victim.mobMeta?.xpValue ?? 10
+      : COMBAT.xpKillBase * victim.level * (victim.level > killer.level ? 1.5 : 1);
     let totalDamage = 0;
     for (const dealt of victim.damageContributors.values()) totalDamage += dealt;
     if (totalDamage <= 0) {
@@ -647,8 +948,10 @@ export class Game {
     this.audio.death();
 
     const feedText = `${killer.name} ✕ ${victim.name}`;
-    this.hud.addKillFeed(feedText, killer.isPlayer || victim.isPlayer);
-    if (victim.pkFlag === 'black' || this.lastFlags.get(victim.id) === 'black') {
+    if (killer.isPlayer || victim.isPlayer || (!victimIsMob && killer.kind === 'adept')) {
+      this.hud.addKillFeed(feedText, killer.isPlayer || victim.isPlayer);
+    }
+    if (!victimIsMob && (victim.pkFlag === 'black' || this.lastFlags.get(victim.id) === 'black')) {
       this.hud.showBounty(`BOUNTY CLAIMED — ${killer.name.toUpperCase()} ✕ ${victim.name.toUpperCase()}`);
       this.audio.levelUp();
     }
@@ -679,9 +982,26 @@ export class Game {
         this.audio.levelUp();
       }
     }
+    if (fighter.isPlayer) this.markSaveDirty();
   }
 
   private respawnFighter(fighter: Fighter): void {
+    if (fighter.isPlayer) {
+      // Conquer rules: the dead wake up in town, under the Concord's lanterns.
+      const town = ZONES['meridian-gate'];
+      fighter.respawn(this.scratch.set(town.playerSpawn.x, 0, town.playerSpawn.z));
+      fighter.spriteRig?.revive();
+      this.hud.hideDeath();
+      if (this.activeZoneId !== 'meridian-gate') {
+        this.switchZone('meridian-gate', town.playerSpawn);
+        this.hud.showBounty('✦ MERIDIAN GATE · THE BUREAU RECOVERED YOUR BODY ✦');
+      } else {
+        this.cameraRig.snapTo(fighter.position);
+      }
+      this.vfx.groundRing(fighter.position, '#35e0ff', 2.6, 0.55);
+      this.markSaveDirty();
+      return;
+    }
     const pad = this.pickSpawnPad(fighter);
     // Rubber-band: AI adepts respawn no more than one level above the player,
     // so the lobby can't snowball out of reach while you're learning. Clamp
@@ -706,7 +1026,7 @@ export class Game {
 
   /** Players get the pad farthest from live enemies; bots avoid the player. */
   private pickSpawnPad(fighter: Fighter): { x: number; z: number } {
-    const pads: ReadonlyArray<{ x: number; z: number }> = ARENA.spawnPads;
+    const pads: ReadonlyArray<{ x: number; z: number }> = this.zoneDef.spawnPads;
     if (fighter.isPlayer) {
       let best = pads[0];
       let bestDist = -1;
@@ -934,10 +1254,10 @@ export class Game {
 
   /** Re-apply arena bounds + obstacle colliders after any external shove. */
   private resolveStatics(fighter: Fighter): void {
-    const margin = ARENA.halfSize - 0.8;
+    const margin = WORLD.halfSize - 0.8;
     fighter.position.x = THREE.MathUtils.clamp(fighter.position.x, -margin, margin);
     fighter.position.z = THREE.MathUtils.clamp(fighter.position.z, -margin, margin);
-    for (const obstacle of this.arena.obstacles) {
+    for (const obstacle of this.zone.env.obstacles) {
       const dx = fighter.position.x - obstacle.x;
       const dz = fighter.position.z - obstacle.z;
       const rr = obstacle.r + 0.55;
@@ -1046,7 +1366,10 @@ export class Game {
             fighter.hp = Math.min(fighter.maxHp, fighter.hp + 40);
           }
           this.vfx.flash(fighter.position.clone().setY(1.4), orb.shardType === 'atk' ? '#ff3d9e' : '#58ffc4', 1.4);
-          if (fighter.isPlayer) this.audio.pickup();
+          if (fighter.isPlayer) {
+            this.audio.pickup();
+            this.markSaveDirty();
+          }
           break;
         }
       }
@@ -1121,10 +1444,13 @@ export class Game {
   /** Deterministic staging for screenshot baselines and bot playtests. */
   private enterDeterministicPlay(surgeReady: boolean): void {
     if (!this.player) {
-      this.startRun('ronin');
+      this.startRun('ronin', null);
     } else {
       this.mode = 'playing';
-      this.hud.startPlay(this.player.def.id);
+      this.hud.startPlay(this.player.def.id as ClassId);
+    }
+    if (this.activeZoneId !== 'ember-district') {
+      this.switchZone('ember-district', ZONES['ember-district'].playerSpawn);
     }
     const player = this.player;
     if (!player) return;
@@ -1136,7 +1462,7 @@ export class Game {
     player.surge = surgeReady ? 100 : 45;
     this.hud.hideDeath();
 
-    const aliveBots = this.fighters.filter((fighter) => !fighter.isPlayer);
+    const aliveBots = this.fighters.filter((fighter) => !fighter.isPlayer && fighter.kind === 'adept');
     aliveBots.forEach((bot, index) => {
       const angle = (index / aliveBots.length) * Math.PI * 2;
       bot.respawn(this.scratch.set(Math.cos(angle) * 13, 0, Math.sin(angle) * 13));
@@ -1177,6 +1503,7 @@ export class Game {
       pkPoints: Math.round(player?.pkPoints ?? 0),
       botCount: this.fighters.filter((fighter) => !fighter.isPlayer && fighter.alive).length,
       mode: this.mode,
+      zone: this.activeZoneId,
       renderer: {
         calls: info.render.calls,
         triangles: info.render.triangles,

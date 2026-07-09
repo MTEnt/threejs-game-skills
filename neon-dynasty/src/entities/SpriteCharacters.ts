@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { ClassId } from '../game/data';
 
 /**
  * 2.5D pre-rendered character system — the authentic classic-MMO renderer.
@@ -15,7 +14,7 @@ import type { ClassId } from '../game/data';
 export type SpriteState = 'idle' | 'run' | 'attack' | 'leap' | 'death';
 
 interface SheetMeta {
-  classId: ClassId;
+  classId: string;
   state: SpriteState;
   frames: number;
   fps: number;
@@ -30,8 +29,8 @@ interface SheetAsset {
   texture: THREE.Texture;
 }
 
-/** World scale: bake used a 1.7u model; render it at ~2.05u for readability. */
-const SPRITE_SCALE = 1.42;
+/** Default world scale: bake used a 1.7u model; adepts render chunky. */
+export const DEFAULT_SPRITE_SCALE = 1.42;
 
 const STATES: SpriteState[] = ['idle', 'run', 'attack', 'leap', 'death'];
 
@@ -95,14 +94,19 @@ export class SpriteCharacterLibrary {
     return this.loadPromise;
   }
 
-  createRig(classId: ClassId): SpriteRig | null {
-    if (!this.ready || !this.blobTexture) return null;
+  /** True when a given sheet key prefix (class or mob) has usable sheets. */
+  hasKey(key: string): boolean {
+    return this.sheets.has(`${key}-run`) && this.sheets.has(`${key}-attack`);
+  }
+
+  createRig(key: string, scale = DEFAULT_SPRITE_SCALE): SpriteRig | null {
+    if (!this.blobTexture || !this.hasKey(key)) return null;
     const states = new Map<SpriteState, SheetAsset>();
     for (const state of STATES) {
-      const asset = this.sheets.get(`${classId}-${state}`);
+      const asset = this.sheets.get(`${key}-${state}`);
       if (asset) states.set(state, asset);
     }
-    return new SpriteRig(states, this.blobTexture);
+    return new SpriteRig(states, this.blobTexture, scale);
   }
 }
 
@@ -131,14 +135,18 @@ export class SpriteRig {
   private readonly rollQuat = new THREE.Quaternion();
   private readonly zAxis = new THREE.Vector3(0, 0, 1);
 
-  constructor(states: Map<SpriteState, SheetAsset>, blobTexture: THREE.Texture) {
+  constructor(
+    states: Map<SpriteState, SheetAsset>,
+    blobTexture: THREE.Texture,
+    scale = DEFAULT_SPRITE_SCALE,
+  ) {
     for (const [state, asset] of states) {
       const { meta } = asset;
       // Per-rig texture clone: shares the image, owns offset/repeat.
       const texture = asset.texture.clone();
       texture.needsUpdate = true;
       texture.repeat.set(1 / meta.frames, 1 / meta.directions);
-      const size = meta.frustum * SPRITE_SCALE;
+      const size = meta.frustum * scale;
       const geometry = new THREE.PlaneGeometry(size, size);
       // Shift so the baked feet row sits at the rig origin (ground).
       const feetFrac = (meta.frustum / 2 - meta.frustumCenterY) / meta.frustum;
