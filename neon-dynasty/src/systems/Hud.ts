@@ -1,4 +1,5 @@
 import type { Fighter } from '../entities/Fighter';
+import type { LootOrb } from '../entities/LootOrb';
 import type { ClassId, SkillSlot } from '../game/data';
 import { CLASSES, COMBAT, PK_COLORS, xpForLevel } from '../game/data';
 
@@ -34,6 +35,11 @@ export class Hud {
     skill1: this.getElement('#cd-skill1'),
     skill2: this.getElement('#cd-skill2'),
   };
+  private readonly minimap = this.getElement('#minimap') as HTMLCanvasElement;
+  private readonly scoreboard = this.getElement('#scoreboard');
+  private readonly scoreboardBody = this.getElement('#scoreboard-body');
+  private readonly bountyBanner = this.getElement('#bounty-banner');
+  private bountyTimeout: number | null = null;
 
   private readonly listeners: Array<() => void> = [];
 
@@ -164,6 +170,84 @@ export class Hud {
 
   hideDeath(): void {
     this.deathScreen.hidden = true;
+  }
+
+  /** Conquer-style district minimap: PK-colored blips over the block. */
+  updateMinimap(fighters: Fighter[], orbs: LootOrb[], player: Fighter, halfSize: number): void {
+    const ctx = this.minimap.getContext('2d');
+    if (!ctx) return;
+    const size = this.minimap.width;
+    const toMap = (v: number) => ((v + halfSize) / (halfSize * 2)) * size;
+    ctx.clearRect(0, 0, size, size);
+    // Plaza ring + bounds
+    ctx.strokeStyle = 'rgba(88,255,196,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, (10 / (halfSize * 2)) * size, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(53,224,255,0.4)';
+    ctx.strokeRect(1, 1, size - 2, size - 2);
+    // Loot
+    ctx.fillStyle = 'rgba(88,255,196,0.8)';
+    for (const orb of orbs) {
+      if (!orb.active) continue;
+      ctx.fillRect(toMap(orb.group.position.x) - 1, toMap(orb.group.position.z) - 1, 2, 2);
+    }
+    // Fighters
+    for (const fighter of fighters) {
+      if (!fighter.alive || fighter === player) continue;
+      ctx.fillStyle = fighter.pkFlag === 'black' ? '#c026ff' : PK_COLORS[fighter.pkFlag];
+      ctx.beginPath();
+      ctx.arc(toMap(fighter.position.x), toMap(fighter.position.z), 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Player: amber diamond
+    const px = toMap(player.position.x);
+    const pz = toMap(player.position.z);
+    ctx.fillStyle = '#ffb638';
+    ctx.beginPath();
+    ctx.moveTo(px, pz - 4.5);
+    ctx.lineTo(px + 4.5, pz);
+    ctx.lineTo(px, pz + 4.5);
+    ctx.lineTo(px - 4.5, pz);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  setScoreboardVisible(visible: boolean): void {
+    this.scoreboard.hidden = !visible;
+  }
+
+  renderScoreboard(fighters: Fighter[]): void {
+    const rows = [...fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
+    this.scoreboardBody.replaceChildren(
+      ...rows.map((fighter) => {
+        const tr = document.createElement('tr');
+        if (fighter.isPlayer) tr.classList.add('you');
+        const flag = fighter.pkFlag;
+        tr.innerHTML =
+          `<td>${fighter.name}</td><td>${fighter.def.name}</td>` +
+          `<td>${fighter.level}</td><td>${fighter.kills}</td><td>${fighter.deaths}</td>` +
+          `<td style="color:${flag === 'black' ? '#c026ff' : PK_COLORS[flag]}">${flag.toUpperCase()}</td>`;
+        return tr;
+      }),
+    );
+  }
+
+  showBounty(text: string): void {
+    this.bountyBanner.textContent = text;
+    this.bountyBanner.hidden = false;
+    this.bountyBanner.animate(
+      [
+        { opacity: 0, transform: 'translateX(-50%) translateY(-8px)' },
+        { opacity: 1, transform: 'translateX(-50%) translateY(0)' },
+      ],
+      { duration: 240, easing: 'ease-out' },
+    );
+    if (this.bountyTimeout !== null) window.clearTimeout(this.bountyTimeout);
+    this.bountyTimeout = window.setTimeout(() => {
+      this.bountyBanner.hidden = true;
+    }, 3200);
   }
 
   pulseDamage(): void {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { ClassDef, ClassId, PkFlag } from '../game/data';
 import { ARENA, CLASSES, COMBAT, pkFlagFor } from '../game/data';
 import { createCharacterRig, type CharacterRig } from './CharacterMesh';
-import type { GlbRig } from './GlbCharacters';
+import type { SpriteRig } from './SpriteCharacters';
 
 export interface Obstacle {
   x: number;
@@ -25,8 +25,8 @@ export class Fighter {
   readonly rig: CharacterRig;
   readonly group: THREE.Group;
   readonly hitProxy: THREE.Mesh;
-  /** AI-generated animated body; procedural rig stays as fallback. */
-  glbRig: GlbRig | null = null;
+  /** Baked 2.5D sprite body (lives in the game's sprite layer). */
+  spriteRig: SpriteRig | null = null;
 
   alive = true;
   isPlayer = false;
@@ -158,12 +158,15 @@ export class Fighter {
     if (this.attackIntent) this.destination = null;
   }
 
-  /** Swap visuals to a generated animated body (procedural rig hides). */
-  attachGlbRig(rig: GlbRig): void {
-    if (this.glbRig) return;
-    this.glbRig = rig;
+  /** Swap visuals to the baked sprite body (procedural rig hides). */
+  attachSpriteRig(rig: SpriteRig): void {
+    if (this.spriteRig) return;
+    this.spriteRig = rig;
     this.rig.body.visible = false;
-    this.group.add(rig.root);
+  }
+
+  get isMoving(): boolean {
+    return this.movedThisFrame;
   }
 
   tryLeap(toward: THREE.Vector3, events: FighterEvents): boolean {
@@ -243,7 +246,7 @@ export class Fighter {
         if (this.attackTimer <= 0) {
           this.attackTimer = this.def.attackInterval;
           this.attackAnim = 1;
-          this.glbRig?.playAttack(Math.min(this.def.attackInterval / this.hasteFactor, 1.1));
+          this.spriteRig?.playAttack(Math.min(this.def.attackInterval / this.hasteFactor, 1.1));
           events.requestAuto(this, this.target);
         }
       } else {
@@ -287,7 +290,7 @@ export class Fighter {
   }
 
   dispose(): void {
-    this.glbRig?.dispose();
+    this.spriteRig?.dispose();
     this.rig.dispose();
   }
 
@@ -343,16 +346,9 @@ export class Fighter {
   private animate(delta: number): void {
     this.group.rotation.y = this.facing;
 
-    if (this.glbRig) {
-      this.glbRig.update(delta, {
-        moving: this.movedThisFrame,
-        speedRatio: THREE.MathUtils.clamp(this.moveSpeed / 8.5, 0, 1),
-        airborne: this.airborne,
-        attackAnim: this.attackAnim,
-        dead: !this.alive,
-      });
-      return;
-    }
+    // Sprite bodies are updated by the game's sprite layer (they need the
+    // camera quaternion); the procedural rig below only runs as fallback.
+    if (this.spriteRig) return;
 
     const moving = this.destination !== null || (this.attackIntent && this.attackAnim <= 0);
     const swing = moving && !this.airborne ? Math.sin(this.runPhase) * 0.55 : 0;

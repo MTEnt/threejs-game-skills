@@ -42,8 +42,10 @@ npm run dev        # http://127.0.0.1:5188
 ```
 
 Controls: **click** move / target+attack · **Space / right-click** leap ·
-**1 2** skills · **F** surge (when the meter is full). On touch devices, tap to
-move/target and use the on-screen skill buttons.
+**1 2** skills · **F** surge (when the meter is full) · **hold TAB** district
+scoreboard. On touch devices, tap to move/target and use the on-screen skill
+buttons. The minimap tracks every adept, PK-colored; bounty banners announce
+black-name postings and claims.
 
 Debug tuning panel: append `?debug`. Weak GPU / CI mode (no bloom, DPR 1): `?lowfx`.
 
@@ -60,13 +62,26 @@ Deterministic test hooks (`window.__THREE_GAME_TEST_HOOKS__`) and per-frame
 diagnostics (`window.__THREE_GAME_DIAGNOSTICS__`) ship in the build; all gameplay
 randomness flows through a seeded RNG.
 
-## Asset note
+## The 2.5D art pipeline
 
-Characters are AI-generated: concept art per class converted to textured GLB
-meshes with a shared 24-bone humanoid rig and skeletal animation (a run cycle
-plus a class attack clip — blade spin / archery shot / spell cast), streamed in
-at runtime and cloned per fighter. The floor, tower facades, and the panoramic
-Jade Meridian skyline (broken Array ring included) are AI-generated plates in
-`public/textures/`. Procedural rigs remain as an automatic fallback when the
-GLBs can't load — and in `?lowfx` mode, which CI uses so software-GL test runs
-stay fast and deterministic. All SFX are synthesized WebAudio.
+Characters are true pre-rendered 2.5D sprites — the same technique the classic
+isometric MMOs used, rebuilt with an AI front-end:
+
+1. Concept art per class (AI-generated, one shared art bible)
+2. Image→3D conversion into textured GLBs on a shared 24-bone rig, one GLB per
+   animation clip (idle stance, run, class attack, death) from a motion library
+3. `baker.html` + `scripts/bake-sprites.mjs` render every clip from 8 yaw
+   directions into per-state sprite sheets (`public/sprites/` + manifest)
+4. At runtime, fighters are camera-aligned quads sampling the sheets: direction
+   row picked straight from world facing (the camera never yaws), run cycle
+   scaled by move speed, one-shot attack swings, procedural death collapse,
+   blob shadows — unlit, baked lighting, an order of magnitude cheaper than
+   skinned meshes, so the full look ships everywhere including `?lowfx` CI
+
+The district ground is a single 2K painted plate; market stalls and the
+Lantern Bureau witness-drones are painted cutout billboards; tower facades and
+the wrap-around Jade Meridian skyline (broken Array ring included) are
+AI-generated plates in `public/textures/`. Rebake sprites any time with
+`node scripts/bake-sprites.mjs` (dev server running). Procedural rigs remain
+the automatic fallback if sheets fail to load. All SFX are synthesized
+WebAudio.

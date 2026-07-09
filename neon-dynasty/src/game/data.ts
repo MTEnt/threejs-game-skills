@@ -183,7 +183,7 @@ export const COMBAT = {
   /** AI fighters stop hoarding shards past this stack (anti-snowball). */
   botShardCap: 8,
   /** AI fighters only open fire from roughly on-screen distance. */
-  botMaxAttackRange: 12.5,
+  botMaxAttackRange: 11.5,
 } as const;
 
 export function xpForLevel(level: number): number {
@@ -231,4 +231,4 @@ export const ARENA = {
   ],
 } as const;
 
-export const BOT_COUNT = 9;
+export const BOT_COUNT = 12;

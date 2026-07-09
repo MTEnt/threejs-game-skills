@@ -19,6 +19,7 @@ export class InputController {
   private leftDown = false;
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.code === 'Tab') event.preventDefault(); // scoreboard hold, no focus cycling
     if (event.repeat) return;
     this.keys.add(event.code);
     if (event.code === 'Digit1') this.actionQueue.push('skill1');
@@ -81,6 +82,10 @@ export class InputController {
 
   isLeftHeld(): boolean {
     return this.leftDown;
+  }
+
+  isScoreboardHeld(): boolean {
+    return this.keys.has('Tab');
   }
 
   hasPointer(): boolean {

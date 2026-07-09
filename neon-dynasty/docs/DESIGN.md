@@ -108,7 +108,8 @@ All combat math lives in `src/game/data.ts`; these are the tuned baselines.
 - **Recovery beats:** spawn pads and district edges are low-traffic; Seraph can self-heal;
   out-of-combat EN/Surge behavior favors brief disengage via Leap chains.
 - **Readability:** nameplate colors = threat state; wind-up flashes on Surge skills;
-  projectiles are bright tracers; ground telegraphs for slams.
+  projectiles are bright tracers; ground telegraphs for slams; PK-colored minimap,
+  hold-TAB Bureau scoreboard, and district-wide bounty banners for black names.
 - **Tuning knobs:** all in `data.ts` + lil-gui (`?debug`): bot count, damage scalar, TTK
   scalar, leap cooldown, surge gain rates.
 

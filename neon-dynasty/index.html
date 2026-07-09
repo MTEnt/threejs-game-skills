@@ -104,8 +104,22 @@
         <div id="ledger-frame">
           <div id="ledger-flag">LEDGER · WHITE</div>
           <div id="ledger-score">☠ 0 · ✝ 0</div>
+          <canvas id="minimap" width="148" height="148" aria-label="District minimap"></canvas>
           <ul id="kill-feed"></ul>
         </div>
+
+        <div id="bounty-banner" hidden></div>
+
+        <section id="scoreboard" hidden>
+          <h3>LANTERN BUREAU LEDGER — EMBER DISTRICT</h3>
+          <table>
+            <thead>
+              <tr><th>ADEPT</th><th>LINEAGE</th><th>LV</th><th>☠</th><th>✝</th><th>FLAG</th></tr>
+            </thead>
+            <tbody id="scoreboard-body"></tbody>
+          </table>
+          <p class="scoreboard-hint">hold TAB</p>
+        </section>
 
         <div id="skill-bar">
           <button class="skill-button" id="btn-leap" type="button" aria-label="Leap">

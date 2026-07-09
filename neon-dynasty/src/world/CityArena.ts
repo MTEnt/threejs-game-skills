@@ -26,48 +26,24 @@ export function createCityArena(rng: () => number): CityArena {
   const lanterns: THREE.Group[] = [];
   const half = ARENA.halfSize;
 
-  // --- Floor: AI-generated flux-cracked asphalt, self-lit where it glows.
+  // --- Floor: one 2K painted district ground (plaza rings, flux cracks,
+  // road markings all hand-off from the painting — no tiling seams).
   const textureLoader = new THREE.TextureLoader();
-  const floorTexture = textureLoader.load('textures/floor-texture.png');
+  const floorTexture = textureLoader.load('textures/ground-painting.png');
   floorTexture.colorSpace = THREE.SRGBColorSpace;
-  floorTexture.wrapS = THREE.RepeatWrapping;
-  floorTexture.wrapT = THREE.RepeatWrapping;
-  floorTexture.repeat.set(3, 3);
+  floorTexture.anisotropy = 4;
   const floorMaterial = new THREE.MeshStandardMaterial({
     map: floorTexture,
-    color: new THREE.Color('#8a8fa6'),
     emissiveMap: floorTexture,
-    emissive: new THREE.Color('#9fe8d4'),
-    emissiveIntensity: 0.12,
-    roughness: 0.5,
-    metalness: 0.2,
+    emissive: new THREE.Color('#cfeee4'),
+    emissiveIntensity: 0.28,
+    roughness: 0.55,
+    metalness: 0.15,
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, half * 2), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
-
-  // Plaza identity: concentric jade rings over the buried ring-core.
-  const plazaRingMaterial = new THREE.MeshBasicMaterial({
-    color: '#58ffc4',
-    transparent: true,
-    opacity: 0.13,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  for (const [radius, width] of [
-    [4.2, 0.16],
-    [10.2, 0.1],
-  ] as const) {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(radius - width, radius + width, 72),
-      plazaRingMaterial,
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.04;
-    group.add(ring);
-  }
 
   // Outer apron so the world doesn't end at the playfield edge.
   const apron = new THREE.Mesh(
@@ -189,49 +165,33 @@ export function createCityArena(rng: () => number): CityArena {
     { x: 9, z: -27 },
     { x: -12, z: 27 },
   ];
-  for (const spot of stallSpots) {
-    const stall = new THREE.Group();
-    const neonColor = NEON[Math.floor(rng() * NEON.length)];
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 1.5, 2.0),
-      new THREE.MeshStandardMaterial({ color: '#181b2c', roughness: 0.7, metalness: 0.2 }),
-    );
-    base.position.y = 0.75;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(3.0, 0.14, 2.6),
-      new THREE.MeshStandardMaterial({
-        color: '#141628',
-        roughness: 0.55,
-        metalness: 0.3,
+  // Painted billboard props, screen-aligned to the fixed game camera.
+  // Keep in sync with CameraRig's offset (0, 15.5, 9).
+  const cameraDir = new THREE.Vector3(0, 15.5, 9).normalize();
+  const stallTextures = [
+    textureLoader.load('textures/prop-stall-food.png'),
+    textureLoader.load('textures/prop-stall-shard.png'),
+  ];
+  for (const texture of stallTextures) texture.colorSpace = THREE.SRGBColorSpace;
+  const stallMaterials = stallTextures.map(
+    (texture) =>
+      new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        alphaTest: 0.4,
+        toneMapped: false,
       }),
-    );
-    roof.position.y = 2.1;
-    // Neon trim strip under the awning instead of a glowing slab.
-    const trim = new THREE.Mesh(
-      new THREE.BoxGeometry(3.05, 0.05, 2.65),
-      new THREE.MeshStandardMaterial({
-        color: neonColor,
-        emissive: new THREE.Color(neonColor),
-        emissiveIntensity: 1.4,
-      }),
-    );
-    trim.position.y = 2.0;
-    stall.add(trim);
-    const posts = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 2.1, 0.1),
-      new THREE.MeshStandardMaterial({ color: '#2a2f4a', roughness: 0.6 }),
-    );
-    posts.position.set(1.3, 1.05, 1.1);
-    const posts2 = posts.clone();
-    posts2.position.set(-1.3, 1.05, 1.1);
-    stall.add(base, roof, posts, posts2);
+  );
+  stallSpots.forEach((spot, index) => {
+    const size = 3.6 + rng() * 0.5;
+    const geometry = new THREE.PlaneGeometry(size, size);
+    geometry.translate(0, size * 0.42, 0); // feet near the ground line
+    const stall = new THREE.Mesh(geometry, stallMaterials[index % stallMaterials.length]);
     stall.position.set(spot.x, 0, spot.z);
-    stall.rotation.y = rng() * Math.PI;
+    stall.lookAt(spot.x + cameraDir.x, cameraDir.y, spot.z + cameraDir.z);
     group.add(stall);
-    obstacles.push({ x: spot.x, z: spot.z, r: 1.7 });
-  }
+    obstacles.push({ x: spot.x, z: spot.z, r: 1.6 });
+  });
 
   // --- Spawn pads.
   for (const pad of ARENA.spawnPads) {
@@ -252,20 +212,8 @@ export function createCityArena(rng: () => number): CityArena {
     group.add(glow);
   }
 
-  // --- Ring-core beacon at plaza center.
-  const core = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.9, 1.4, 0.5, 9),
-    new THREE.MeshStandardMaterial({
-      color: '#0f2b22',
-      emissive: new THREE.Color('#58ffc4'),
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-      metalness: 0.5,
-    }),
-  );
-  core.position.y = 0.25;
-  group.add(core);
-  obstacles.push({ x: 0, z: 0, r: 1.6 });
+  // --- Ring-core bleed at plaza center: the painting carries the visual;
+  // a soft jade light sells the glow. No collider — the plaza stays open.
   const coreLight = new THREE.PointLight('#58ffc4', 5, 16, 2);
   coreLight.position.set(0, 3, 0);
   group.add(coreLight);
@@ -318,23 +266,21 @@ export function createCityArena(rng: () => number): CityArena {
     { x: 9, z: 10 },
     { x: 0, z: -14 },
   ];
+  const lanternTexture = textureLoader.load('textures/prop-lantern-drone.png');
+  lanternTexture.colorSpace = THREE.SRGBColorSpace;
+  const lanternMaterial = new THREE.MeshBasicMaterial({
+    map: lanternTexture,
+    transparent: true,
+    alphaTest: 0.35,
+    toneMapped: false,
+  });
   for (const spot of lanternSpots) {
     const lantern = new THREE.Group();
-    const shell = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 12, 10),
-      new THREE.MeshStandardMaterial({
-        color: '#ffb638',
-        emissive: new THREE.Color('#ffb638'),
-        emissiveIntensity: 2.4,
-        roughness: 0.3,
-      }),
-    );
-    const fins = new THREE.Mesh(
-      new THREE.TorusGeometry(0.44, 0.03, 6, 18),
-      new THREE.MeshStandardMaterial({ color: '#3a2c12', roughness: 0.5, metalness: 0.6 }),
-    );
-    fins.rotation.x = Math.PI / 2;
-    lantern.add(shell, fins);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.0), lanternMaterial);
+    board.lookAt(cameraDir.x, cameraDir.y, cameraDir.z);
+    lantern.add(board);
+    const glow = new THREE.PointLight('#ffb638', 4, 9, 2);
+    lantern.add(glow);
     lantern.position.set(spot.x, 4.4, spot.z);
     group.add(lantern);
     lanterns.push(lantern);

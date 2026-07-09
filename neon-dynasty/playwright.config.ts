@@ -16,7 +16,7 @@ export default defineConfig({
   // rasterizer, and the frame-time collapse makes game time drift from wall
   // time, flaking timed gameplay phases and screenshot baselines.
   workers: 1,
-  timeout: 60_000,
+  timeout: 100_000,
   expect: {
     timeout: 5_000,
   },

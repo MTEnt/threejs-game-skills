@@ -8,7 +8,7 @@ import {
   type PostPipeline,
 } from '../core/Renderer';
 import { Fighter, type FighterEvents } from '../entities/Fighter';
-import { GlbCharacterLibrary } from '../entities/GlbCharacters';
+import { SpriteCharacterLibrary } from '../entities/SpriteCharacters';
 import { LootOrb, type ShardType } from '../entities/LootOrb';
 import { AudioSystem } from '../systems/AudioSystem';
 import { BotController, type BotGameApi } from '../systems/BotAI';
@@ -63,7 +63,8 @@ export class Game {
   private readonly rngRef = () => this.rng();
 
   private readonly arena: CityArena;
-  private readonly glbLibrary = new GlbCharacterLibrary();
+  private readonly spriteLibrary = new SpriteCharacterLibrary();
+  private readonly spriteLayer = new THREE.Group();
   private readonly vfx = new VfxSystem(this.rngRef);
   private readonly nameplates = new NameplateSystem();
   private readonly audio = new AudioSystem(this.rngRef);
@@ -96,6 +97,8 @@ export class Game {
   private reducedMotion = false;
   private overlayTimers = new Map<number, { ticks: number; timer: number }>();
   private pendingSlam = new Set<number>();
+  private readonly lastFlags = new Map<number, string>();
+  private scoreboardRefresh = 0;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = createRenderer(canvas);
@@ -165,13 +168,12 @@ export class Game {
     this.targetRing.visible = false;
     this.scene.add(this.targetRing);
 
+    this.scene.add(this.spriteLayer);
     this.spawnBots();
 
-    // AI-generated animated bodies stream in and upgrade fighters in place.
-    // ?lowfx (CI / software GL) stays on the cheap procedural rigs.
-    if (!new URLSearchParams(window.location.search).has('lowfx')) {
-      void this.glbLibrary.load().then(() => this.upgradeFighterVisuals());
-    }
+    // Baked 2.5D sprite bodies stream in and upgrade fighters in place —
+    // cheap enough to run everywhere, including ?lowfx CI.
+    void this.spriteLibrary.load().then(() => this.upgradeFighterVisuals());
 
     this.hud.showTitle();
     this.cameraRig.snapTo(this.titleCameraTarget.set(0, 0, 4));
@@ -266,6 +268,25 @@ export class Game {
       this.targetRing.position.set(target.position.x, 0.05, target.position.z);
     }
 
+    // Sprite bodies track their fighters after the camera settles, so the
+    // screen-aligned quads pick up shake roll too.
+    for (const fighter of this.fighters) {
+      const rig = fighter.spriteRig;
+      if (!rig) continue;
+      rig.root.position.copy(fighter.position);
+      rig.update(
+        gameplayDelta,
+        {
+          facing: fighter.group.rotation.y,
+          moving: fighter.isMoving,
+          speedRatio: THREE.MathUtils.clamp(fighter.moveSpeed / 8.5, 0, 1),
+          airborne: fighter.airborne,
+          dead: !fighter.alive,
+        },
+        this.camera.quaternion,
+      );
+    }
+
     this.vfx.update(delta);
     this.tweens.update(delta);
     this.nameplates.update(this.fighters);
@@ -274,6 +295,29 @@ export class Game {
       this.hud.updatePlayer(this.player);
       this.hud.updateTarget(target);
       this.hud.updateLedger(this.player);
+      this.hud.updateMinimap(this.fighters, this.lootOrbs, this.player, ARENA.halfSize);
+
+      // TAB scoreboard (held), refreshed at 4Hz while open.
+      const scoreboardOpen = this.input.isScoreboardHeld();
+      this.hud.setScoreboardVisible(scoreboardOpen);
+      this.scoreboardRefresh -= delta;
+      if (scoreboardOpen && this.scoreboardRefresh <= 0) {
+        this.scoreboardRefresh = 0.25;
+        this.hud.renderScoreboard(this.fighters);
+      }
+
+      // Bureau bounty postings: any name burning to black is district news.
+      for (const fighter of this.fighters) {
+        const flag = fighter.pkFlag;
+        const previous = this.lastFlags.get(fighter.id);
+        if (flag !== previous) {
+          this.lastFlags.set(fighter.id, flag);
+          if (flag === 'black' && fighter.alive) {
+            this.hud.showBounty(`⚠ BOUNTY POSTED — ${fighter.name.toUpperCase()} ⚠`);
+            this.audio.surge();
+          }
+        }
+      }
     }
 
     this.publishDiagnostics();
@@ -306,13 +350,16 @@ export class Game {
     }
   }
 
-  /** Attach generated animated bodies to any fighter still on primitives. */
+  /** Attach baked sprite bodies to any fighter still on primitives. */
   private upgradeFighterVisuals(): void {
-    if (!this.glbLibrary.ready) return;
+    if (!this.spriteLibrary.ready) return;
     for (const fighter of this.fighters) {
-      if (fighter.glbRig) continue;
-      const rig = this.glbLibrary.createRig(fighter.def.id);
-      if (rig) fighter.attachGlbRig(rig);
+      if (fighter.spriteRig) continue;
+      const rig = this.spriteLibrary.createRig(fighter.def.id);
+      if (rig) {
+        fighter.attachSpriteRig(rig);
+        this.spriteLayer.add(rig.root);
+      }
     }
   }
 
@@ -321,6 +368,7 @@ export class Game {
     this.audio.uiClick();
     if (this.player) {
       // Replace an existing run (e.g. test hook re-entry).
+      if (this.player.spriteRig) this.spriteLayer.remove(this.player.spriteRig.root);
       this.nameplates.remove(this.player);
       this.scene.remove(this.player.group);
       const index = this.fighters.indexOf(this.player);
@@ -329,8 +377,11 @@ export class Game {
     }
     const player = new Fighter('YOU', classId);
     player.isPlayer = true;
-    const playerRig = this.glbLibrary.createRig(classId);
-    if (playerRig) player.attachGlbRig(playerRig);
+    const playerRig = this.spriteLibrary.createRig(classId);
+    if (playerRig) {
+      player.attachSpriteRig(playerRig);
+      this.spriteLayer.add(playerRig.root);
+    }
     const pad = ARENA.spawnPads[Math.floor(this.rng() * ARENA.spawnPads.length)];
     player.respawn(this.scratch.set(pad.x, 0, pad.z));
     this.scene.add(player.group);
@@ -519,6 +570,7 @@ export class Game {
     victim.alive = false;
     victim.hp = 0;
     victim.group.visible = false;
+    victim.spriteRig?.playDeath();
     victim.respawnTimer = COMBAT.respawnSeconds;
     this.overlayTimers.delete(victim.id);
     this.pendingSlam.delete(victim.id);
@@ -596,6 +648,10 @@ export class Game {
 
     const feedText = `${killer.name} ✕ ${victim.name}`;
     this.hud.addKillFeed(feedText, killer.isPlayer || victim.isPlayer);
+    if (victim.pkFlag === 'black' || this.lastFlags.get(victim.id) === 'black') {
+      this.hud.showBounty(`BOUNTY CLAIMED — ${killer.name.toUpperCase()} ✕ ${victim.name.toUpperCase()}`);
+      this.audio.levelUp();
+    }
 
     if (victim.isPlayer) {
       this.cameraRig.addTrauma(0.7);
@@ -640,6 +696,7 @@ export class Game {
       }
     }
     fighter.respawn(this.scratch.set(pad.x, 0, pad.z));
+    fighter.spriteRig?.revive();
     this.vfx.groundRing(fighter.position, '#35e0ff', 2.6, 0.55);
     if (fighter.isPlayer) {
       this.hud.hideDeath();
@@ -695,7 +752,7 @@ export class Game {
     fighter.markCombat();
     if (skill.id !== 'mend-protocol') {
       fighter.protectTimer = 0;
-      fighter.glbRig?.playAttack(0.9);
+      fighter.spriteRig?.playAttack(0.9);
     }
 
     switch (skill.id) {
@@ -1072,6 +1129,7 @@ export class Game {
     const player = this.player;
     if (!player) return;
     player.respawn(this.scratch.set(0, 0, 6));
+    player.spriteRig?.revive();
     player.protectTimer = 0;
     player.level = 5;
     player.hp = player.maxHp;
@@ -1082,6 +1140,7 @@ export class Game {
     aliveBots.forEach((bot, index) => {
       const angle = (index / aliveBots.length) * Math.PI * 2;
       bot.respawn(this.scratch.set(Math.cos(angle) * 13, 0, Math.sin(angle) * 13));
+      bot.spriteRig?.revive();
       bot.protectTimer = 0;
       bot.setTarget(null, false);
       bot.destination = null;
